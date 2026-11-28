@@ -338,17 +338,35 @@ async function main() {
   // ----------------------------------------------------
   // 6. SEED 5 CUSTOMERS
   // ----------------------------------------------------
+  // Clean up legacy dummy walk-in customer (0000000000) non-destructively
+  await prisma.order.updateMany({
+    where: {
+      OR: [
+        { customerPhone: '0000000000' },
+        { customerName: { contains: 'Walk-in Customer (' } },
+      ],
+    },
+    data: {
+      customerId: null,
+      customerName: 'Walk-in Customer',
+      customerPhone: null,
+    },
+  });
+  await prisma.customer.deleteMany({
+    where: { phone: '0000000000' },
+  });
+
   const customerDefs = [
     {
-      phone: '0000000000',
-      name: 'Walk-in Customer (General POS)',
-      email: 'pos.walkin@reliance.lk',
-      address: 'Main Store Counter',
-      city: 'Matara',
-      nic: null,
-      creditLimit: 0,
+      phone: '0746789012',
+      name: 'Ruwan Bandara',
+      email: 'ruwan.bandara@gmail.com',
+      address: 'No. 12, Peradeniya Road',
+      city: 'Kandy',
+      nic: '199134567890',
+      creditLimit: 30000,
       outstandingBalance: 0,
-      notes: 'Default walk-in retail buyer for instant cashier checkout',
+      notes: 'Regular retail customer',
     },
     {
       phone: '0772345678',
@@ -437,15 +455,14 @@ async function main() {
   if (!(await prisma.order.findUnique({ where: { invoiceNumber: 'INV-POS-1001' } }))) {
     const v1 = variantsBySku['RL-DNM-32-BLK'];
     const v2 = variantsBySku['CC-TEE-M-NVY'];
-    const walkIn = customersByPhone['0000000000'];
     await prisma.order.create({
       data: {
         invoiceNumber: 'INV-POS-1001',
         source: OrderSource.POS_RETAIL,
         userId: cashierUser.id,
-        customerId: walkIn.id,
-        customerName: walkIn.name,
-        customerPhone: walkIn.phone,
+        customerId: null,
+        customerName: 'Walk-in Customer',
+        customerPhone: null,
         grossDisplayTotal: 6700,
         totalNormalDiscount: 900,
         subtotal: 5800,
