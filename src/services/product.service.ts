@@ -39,7 +39,6 @@ interface VariantInput {
   costPrice?: number;
   displayPrice?: number;
   retailPrice: number;
-  wholesalePrice?: number;
   comparePrice?: number;
   stock?: number;
   imageUrl?: string;
@@ -214,7 +213,6 @@ export class ProductService {
             const retailPrice = Math.max(0, Number(v.retailPrice) || 0);
             const rawDisplayPrice = v.displayPrice !== undefined && v.displayPrice !== null ? Number(v.displayPrice) : 0;
             const displayPrice = rawDisplayPrice > 0 ? rawDisplayPrice : (v.comparePrice ? Math.max(0, Number(v.comparePrice)) : retailPrice);
-            const wholesalePrice = v.wholesalePrice !== undefined && Number(v.wholesalePrice) > 0 ? Math.max(0, Number(v.wholesalePrice)) : retailPrice;
             const costPrice = Math.max(0, Number(v.costPrice) || 0);
             const comparePrice = v.comparePrice ? Math.max(0, Number(v.comparePrice)) : null;
             const stock = sanitizeSafeStock(v.stock);
@@ -227,7 +225,6 @@ export class ProductService {
               costPrice,
               displayPrice,
               retailPrice,
-              wholesalePrice,
               comparePrice,
               stock,
             };
@@ -428,9 +425,6 @@ export class ProductService {
           const retailPrice = sanitizeSafePrice(v.retailPrice);
           const rawDisplay = v.displayPrice !== undefined && v.displayPrice !== null ? sanitizeSafePrice(v.displayPrice) : 0;
           const displayPrice = rawDisplay > 0 ? rawDisplay : (v.comparePrice ? sanitizeSafePrice(v.comparePrice) : retailPrice);
-          const wholesalePrice = v.wholesalePrice !== undefined && Number(v.wholesalePrice) > 0
-            ? sanitizeSafePrice(v.wholesalePrice)
-            : retailPrice;
 
           const variantData = {
             size: sanitizeMultiValue(v.size),
@@ -440,7 +434,6 @@ export class ProductService {
             costPrice: sanitizeSafePrice(v.costPrice),
             displayPrice,
             retailPrice,
-            wholesalePrice,
             comparePrice: v.comparePrice ? sanitizeSafePrice(v.comparePrice) : null,
             stock: sanitizeSafeStock(v.stock),
           };

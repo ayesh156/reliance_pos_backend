@@ -6,21 +6,12 @@ import { createCustomerSchema } from '../schemas/customer.schema.ts';
 import { CustomerCreditService } from '../services/customerCredit.service.ts';
 
 /**
- * Handle listing customers with sanitized query keyword and validated customer type
+ * Handle listing customers with sanitized query keyword
  */
 export const getCustomers = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const userRole = String((req as any).user?.role || '').toUpperCase();
     const rawQuery = typeof req.query.query === 'string' ? req.query.query.trim().slice(0, 100) : undefined;
-    let rawType = typeof req.query.type === 'string' ? req.query.type.toUpperCase() : undefined;
-    // RBAC Rule: Master data (Customers, Products, Supplier Shops) has global read access
-    // across ADMIN, STAFF, and REP roles regardless of creator or account type.
-
-    const type = (rawType && Object.values(CustomerType).includes(rawType as CustomerType))
-      ? (rawType as CustomerType)
-      : undefined;
-
-    const customers = await customerService.getCustomers(rawQuery, type);
+    const customers = await customerService.getCustomers(rawQuery);
     sendSuccess(res, customers);
   } catch (err) {
     next(err);
@@ -49,8 +40,7 @@ export const getCustomerById = async (req: Request, res: Response, next: NextFun
 };
 
 /**
- * Handle creation of a new customer account with payload sanitization and opening balance support.
- * Allows Sales Representatives (REP) to register wholesale accounts with legacy/opening ledger balances.
+ * Handle creation of a new retail customer account with payload sanitization and opening balance support.
  */
 export const createCustomer = async (req: Request, res: Response, next: NextFunction) => {
   try {

@@ -401,7 +401,7 @@ export class CustomerStatementPdfService {
             }
           }
 
-          const bType = bill.source === 'POS_WHOLESALE' ? 'WHOLESALE' : 'RETAIL';
+          const bType = 'RETAIL';
           const bTotal = Number(bill.totalAmount || 0);
           const bPaid = Number(bill.paidAmount || 0);
           const bDue = Number(bill.dueAmount !== undefined ? bill.dueAmount : Math.max(0, bTotal - bPaid));

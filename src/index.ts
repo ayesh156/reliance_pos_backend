@@ -135,11 +135,15 @@ app.use(
 // Utilizes official cors() middleware with dynamic origin resolver and 24h preflight cache
 // ===================================
 const configuredAllowedOrigins = [
-  // [UPDATE] පැරණි ecosystemlk ඩොමේන් ඉවත් කර අලුත් Frontend සහ Backend ඩොමේන් මෙතැනට ඇතුළත් කර ඇත
-  'https://relianceapparel.lk',
-  'https://api-reliance.nebulainfinite.com',
+  // Standalone Retail POS production domains (Frontend & Backend)
+  'https://pos.relianceapparel.lk',
+  'https://api-reliance-pos.nebulainfinite.com',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'http://localhost:5174',
+  'http://127.0.0.1:5174',
+  'http://localhost:5175',
+  'http://127.0.0.1:5175',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
   process.env.FRONTEND_URL || '',
@@ -156,16 +160,16 @@ app.use(
       const isAllowed =
         configuredAllowedOrigins.some((item) => cleanOrigin === item.replace(/\/+$/, '')) ||
         /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(cleanOrigin) ||
-        // [UPDATE] අලුත් ඩොමේන් වලට අදාළව Sub-domain සහ Root domain අනුමත කිරීම සඳහා වෙනස් කරන ලදී
-        /relianceapparel\.lk$/i.test(cleanOrigin) ||
-        /nebulainfinite\.com$/i.test(cleanOrigin);
+        // Allow POS subdomains under relianceapparel.lk and nebulainfinite.com
+        /^https:\/\/pos\.relianceapparel\.lk$/i.test(cleanOrigin) ||
+        /^https:\/\/api-reliance-pos\.nebulainfinite\.com$/i.test(cleanOrigin);
 
       if (isAllowed) {
         return callback(null, cleanOrigin);
       }
 
-      // [UPDATE] Safe Fallback: දෝෂයක් ආවොත් අලුත් ප්‍රධාන ඩොමේන් එකට (Frontend) යොමු කිරීම
-      return callback(null, 'https://relianceapparel.lk');
+      // Safe fallback strictly scoped to standalone Retail POS frontend domain
+      return callback(null, 'https://pos.relianceapparel.lk');
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
@@ -249,7 +253,8 @@ app.use('/api/uploads', (req, res, next) => {
 app.get('/api/health', (_req, res) => {
   res.status(200).json({
     status: 'ok',
-    message: 'Reliance API is running',
+    service: 'reliance-retail-pos',
+    message: 'Reliance Retail POS API is running',
     timestamp: new Date().toISOString(),
   });
 });
@@ -291,11 +296,11 @@ async function startServer(): Promise<void> {
   try {
     await connectDB();
 
-    // Prioritize OpenLiteSpeed/environment injected PORT (pipe or numeric), fallback to env.port
-    const PORT = process.env.PORT || env.port || 3010;
+    // Prioritize .env / PM2 PORT; fallback to isolated POS port (replace 3028 if Step 1 returned another port)
+    const PORT = process.env.PORT || env.port || 3028;
 
     const server = app.listen(PORT, () => {
-      console.log(`🚀 Reliance API running on port ${PORT}`);
+      console.log(`🚀 Reliance Retail POS API running on port ${PORT}`);
       console.log(`🌐 Environment: ${env.nodeEnv}`);
       console.log(`📡 API available at http://localhost:${PORT}/api`);
       console.log(`📊 Status page at http://localhost:${PORT}/api/test`);
@@ -318,7 +323,7 @@ async function startServer(): Promise<void> {
 
     // Graceful shutdown handling
     const handleShutdown = (signal: string) => {
-      console.log(`\n🛑 [${signal}] Gracefully shutting down Reliance API...`);
+      console.log(`\n🛑 [${signal}] Gracefully shutting down Reliance Retail POS API...`);
       server.close(async () => {
         try {
           await (await import('./lib/prisma.ts')).prisma.$disconnect();
@@ -332,7 +337,7 @@ async function startServer(): Promise<void> {
     process.once('SIGTERM', () => handleShutdown('SIGTERM'));
     process.once('SIGINT', () => handleShutdown('SIGINT'));
   } catch (error) {
-    console.error('❌ Failed to start Reliance API due to database connection failure:', error);
+    console.error('❌ Failed to start Reliance Retail POS API due to database connection failure:', error);
     process.exit(1);
   }
 }

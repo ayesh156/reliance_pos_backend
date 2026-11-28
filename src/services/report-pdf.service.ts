@@ -814,7 +814,7 @@ export class ReportPdfService {
     doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#000000').text('TABLE OF CONTENTS & DOMAIN AUDIT INDEX', startX + 12, curY + 10);
 
     const tocItems = [
-      { section: 'SECTION 1', title: 'Sales & Revenue Ledger', desc: 'Customer invoices, retail vs wholesale splits, payment collection metrics' },
+      { section: 'SECTION 1', title: 'Sales & Revenue Ledger', desc: 'Customer retail invoices and payment collection metrics' },
       { section: 'SECTION 2', title: 'Returns & Restocking Audit', desc: 'Items returned to stock, reasons breakdown, cash vs credit adjustments' },
       { section: 'SECTION 3', title: 'Inventory & Warehouse Stock', desc: 'Finished garment SKUs, unit stock levels, cost vs retail valuation' },
       { section: 'SECTION 4', title: 'Products & Sales Velocity', desc: 'Fast vs slow moving products, revenue distribution, SKU velocity' },

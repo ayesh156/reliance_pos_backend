@@ -19,7 +19,6 @@ enum Role {
 
 enum CustomerType {
   RETAIL
-  WHOLESALE
 }
 
 enum OrderStatus {
@@ -35,9 +34,7 @@ enum OrderStatus {
 }
 
 enum OrderSource {
-  ECOMMERCE
   POS_RETAIL
-  POS_WHOLESALE
 }
 
 enum ChequeStatus {
@@ -183,7 +180,6 @@ model ProductVariant {
   costPrice            Float                 @default(0)
   displayPrice         Float?                @default(0) @map("display_price")
   retailPrice          Float                 @default(0)
-  wholesalePrice       Float                 @default(0)
   comparePrice         Float?
   stock                Int                   @default(0)
 

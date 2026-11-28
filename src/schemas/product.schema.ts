@@ -15,7 +15,6 @@ export const productVariantSchema = z.object({
   costPrice: z.coerce.number().min(0).default(0),
   displayPrice: z.coerce.number().min(0).optional().default(0),
   retailPrice: z.coerce.number().min(0),
-  wholesalePrice: z.coerce.number().min(0).optional().default(0),
   comparePrice: z.coerce.number().min(0).nullable().optional(),
   stock: z.coerce.number().int().min(0).default(0),
   imageUrl: z.string().optional(),

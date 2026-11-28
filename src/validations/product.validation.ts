@@ -37,7 +37,6 @@ export interface VariantValidationResult {
     barcode?: string | null;
     costPrice: number;
     retailPrice: number;
-    wholesalePrice: number;
     comparePrice?: number | null;
     stock: number;
     imageUrl?: string;
@@ -51,7 +50,6 @@ export interface VariantValidationResult {
  * Validates an individual product variant input payload.
  * - stock: Optional, defaults to 0 if omitted, blank, null, or undefined. Minimum allowed value is 0.
  * - retailPrice: Non-negative number.
- * - wholesalePrice: Non-negative number.
  */
 export const validateVariantPayload = (v: any): VariantValidationResult => {
   if (!v || typeof v !== 'object') {
@@ -73,11 +71,6 @@ export const validateVariantPayload = (v: any): VariantValidationResult => {
     return { isValid: false, error: 'Valid retail price (>= 0) is required' };
   }
 
-  const wholesalePrice = Number(v.wholesalePrice);
-  if (isNaN(wholesalePrice) || wholesalePrice < 0) {
-    return { isValid: false, error: 'Valid wholesale price (>= 0) is required' };
-  }
-
   const costPrice = v.costPrice !== undefined ? Math.max(0, Number(v.costPrice) || 0) : 0;
   const comparePrice = v.comparePrice ? Math.max(0, Number(v.comparePrice) || 0) : null;
   const cleanBarcode = v.barcode && typeof v.barcode === 'string' && v.barcode.trim() !== '' ? v.barcode.trim() : null;
@@ -92,7 +85,6 @@ export const validateVariantPayload = (v: any): VariantValidationResult => {
       barcode: cleanBarcode,
       costPrice,
       retailPrice,
-      wholesalePrice,
       comparePrice,
       stock,
       imageUrl: v.imageUrl,

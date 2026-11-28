@@ -105,7 +105,7 @@ export class OrderService {
    */
   async createPosOrder(data: {
     userId: number;
-    source: OrderSource; // POS_RETAIL or POS_WHOLESALE
+    source: OrderSource; // POS_RETAIL
     customerId?: number;
     customerName?: string;
     customerPhone?: string;
@@ -776,7 +776,6 @@ export class OrderService {
         displayPrice: true,
         retailPrice: true,
         comparePrice: true,
-        wholesalePrice: true,
         stock: true,
         product: {
           select: {
@@ -825,7 +824,6 @@ export class OrderService {
         costPrice: v.costPrice,
         displayPrice: (v.displayPrice && v.displayPrice > 0) ? v.displayPrice : (v.comparePrice && v.comparePrice > 0 ? v.comparePrice : v.retailPrice),
         retailPrice: v.retailPrice,
-        wholesalePrice: v.wholesalePrice,
         stock: v.stock,
         imageUrl: resolvedImg,
         images: resolvedImg ? [{ imageUrl: resolvedImg }] : [],
@@ -1373,7 +1371,7 @@ export class OrderService {
   async updateInvoiceOrder(
     orderId: number,
     data: {
-      source?: OrderSource; // Allows switching between POS_RETAIL and POS_WHOLESALE
+      source?: OrderSource; // POS_RETAIL
       customerId?: number;
       customerName?: string;
       customerPhone?: string;
@@ -1894,7 +1892,7 @@ export class OrderService {
    * 
    * Authorization Invariant:
    * - ADMIN: Global unrestricted deletion authority across all order types and creators.
-   * - REP: Scoped strictly to wholesale invoices created by the requesting sales representative (ownership validation).
+   * - CASHIER: Scoped to invoices created by the requesting cashier.
    * - OTHER: 403 Forbidden.
    * 
    * Atomic Transaction Integrity:
@@ -2870,7 +2868,6 @@ export class OrderService {
             size: true,
             color: true,
             stock: true,
-            wholesalePrice: true,
             retailPrice: true,
           },
         },

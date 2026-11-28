@@ -22,7 +22,7 @@ export class InvoicePdfService {
    * Generate A4 Invoice PDF perfectly identical to Frontend Print Engine (100% Visual Parity)
    *
    * Layout & Financial Reconciliation Workflow:
-   * 1. Header with brand logo, enterprise details, and wholesale/retail badge.
+   * 1. Header with brand logo, enterprise details, and retail invoice title.
    * 2. Customer billing information & structured split/note payment box.
    * 3. Itemized purchases table with style number, variant metadata (Size/Color), and unit rates.
    * 4. Return Adjustment History ledger (when returns exist) formatted as:
@@ -58,12 +58,11 @@ export class InvoicePdfService {
     const returnCreditApplied = trueReturnCreditApplied;
     const refundedCashAmount = Number(order.refundedCashAmount || 0);
 
-    const isWholesale = order.source === 'POS_WHOLESALE' || order.orderType === 'WHOLESALE';
     const paymentMethodLabel = order.paymentMethod 
       ? order.paymentMethod.toUpperCase() 
-      : (isReturnBill ? 'RETURN CREDIT' : (isWholesale ? 'WHOLESALE CREDIT' : 'CASH'));
+      : (isReturnBill ? 'RETURN CREDIT' : 'CASH');
 
-    const invoiceTitle = isReturnBill ? 'RETURN INVOICE' : (isWholesale ? 'WHOLESALE INVOICE' : 'INVOICE');
+    const invoiceTitle = isReturnBill ? 'RETURN INVOICE' : 'INVOICE';
 
     const formatPaymentDateTime = (dateVal: any): string => {
       if (!dateVal) return '-';
@@ -304,10 +303,10 @@ export class InvoicePdfService {
 
     // Right-aligned Modern Invoice Title (Preserves exact standard black color)
     doc
-      .fontSize(isWholesale ? 20 : 24)
+      .fontSize(24)
       .font('Helvetica-Bold')
       .fillColor('#000000')
-      .text(invoiceTitle, 280, headerTop - 3, { width: 272.78, align: 'right', characterSpacing: isWholesale ? 1.5 : 3 });
+      .text(invoiceTitle, 280, headerTop - 3, { width: 272.78, align: 'right', characterSpacing: 3 });
 
     // Meta Table (Gap tightened between label and value)
     const metaY = headerTop + 28;
@@ -317,13 +316,8 @@ export class InvoicePdfService {
     doc.fontSize(8).font('Helvetica-Bold').fillColor('#444444').text('DATE:', 395, metaY + 14, { width: 70, align: 'right' });
     doc.fontSize(8.6).font('Helvetica').fillColor('#000000').text(dateStr, 470, metaY + 13.5, { width: 82.78, align: 'right' });
 
-    if (isWholesale) {
-      doc.fontSize(8).font('Helvetica-Bold').fillColor('#444444').text('BILLING TYPE:', 395, metaY + 28, { width: 70, align: 'right' });
-      doc.fontSize(8.6).font('Helvetica-Bold').fillColor('#000000').text('WHOLESALE', 470, metaY + 27.5, { width: 82.78, align: 'right' });
-    }
-
     // Main Solid Divider Line
-    const dividerY = headerTop + (isWholesale ? 82 : 76);
+    const dividerY = headerTop + 76;
     doc.moveTo(startX, dividerY).lineTo(rightMargin, dividerY).lineWidth(1.2).strokeColor('#000000').stroke();
 
     // ── 2. BILLED TO & PAYMENT / NOTE DETAILS SECTION ──

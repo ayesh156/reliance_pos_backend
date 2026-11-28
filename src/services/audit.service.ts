@@ -87,7 +87,6 @@ export class AuditService {
                 id: true,
                 costPrice: true,
                 retailPrice: true,
-                wholesalePrice: true,
               },
             },
           },
@@ -156,7 +155,7 @@ export class AuditService {
         category: 'Revenue Inflow',
         operator: '+',
         amount: Math.round(grossRevenue * 100) / 100,
-        description: 'Aggregate retail & wholesale catalogue list value before deductions',
+        description: 'Aggregate retail catalogue list value before deductions',
       },
       {
         component: 'Discounts Granted',

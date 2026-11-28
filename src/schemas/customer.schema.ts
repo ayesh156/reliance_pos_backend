@@ -9,7 +9,7 @@ export const createCustomerSchema = z.object({
   email: z.string().email().optional().nullable().or(z.literal('')),
   address: z.string().optional().nullable(),
   nic: z.string().optional().nullable(),
-  type: z.enum(['RETAIL', 'WHOLESALE']).optional().default('RETAIL'),
+  type: z.enum(['RETAIL']).optional().default('RETAIL'),
   creditLimit: z.coerce.number().min(0, 'Credit limit must be >= 0').optional().default(0),
   outstandingBalance: z.coerce.number().optional().default(0),
   notes: z.string().optional().nullable(),

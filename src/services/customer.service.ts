@@ -9,13 +9,12 @@ export class CustomerService {
    * Fetch customers with connection pool protection, explicit projection, query limits,
    * and live dynamic debt reconciliation against active non-cancelled invoice ledgers.
    */
-  async getCustomers(query?: string, type?: CustomerType) {
+  async getCustomers(query?: string) {
     const cleanQuery = query ? query.trim().slice(0, 100) : undefined;
 
     const customers = await prisma.customer.findMany({
       where: {
         isActive: true, // ⭐ Exclude archived customers
-        ...(type ? { type } : {}),
         ...(cleanQuery
           ? {
               OR: [
@@ -138,7 +137,7 @@ export class CustomerService {
   }
 
   /**
-   * Create a new retail or wholesale customer with duplicate phone validation
+   * Create a new retail customer with duplicate phone validation
    */
   async createCustomer(data: {
     name: string;
@@ -195,7 +194,7 @@ export class CustomerService {
       data: {
         name: data.name.trim().slice(0, 100),
         phone: cleanPhone,
-        type: data.type || CustomerType.RETAIL,
+        type: CustomerType.RETAIL,
         email: cleanEmail,
         address: data.address?.trim() ? data.address.trim().slice(0, 255) : null,
         city: data.city?.trim() ? data.city.trim().slice(0, 100) : null,

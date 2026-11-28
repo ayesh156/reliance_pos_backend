@@ -194,7 +194,7 @@ export class ReportService {
   /**
    * 1. SALES & INVOICES REPORT
    * Aggregates gross revenue, discounts, net sales, paid amounts, credit/debt accumulation,
-   * and payment method splits across POS retail, wholesale, and ecommerce orders.
+   * and payment method splits across POS retail orders.
    */
   async getSalesReport(dateFilter: DateFilterResult, repUserId?: number) {
     const { startDate, endDate } = dateFilter;
@@ -236,7 +236,6 @@ export class ReportService {
                 sku: true,
                 costPrice: true,
                 retailPrice: true,
-                wholesalePrice: true,
                 product: { select: { id: true, name: true } },
               },
             },
@@ -348,7 +347,7 @@ export class ReportService {
           }
         }
       } else {
-        // Standard Billed Sales Order (Wholesale or Retail)
+        // Standard Billed Retail Sales Order
         const parsed = parseOrderStructuredNotes(order.notes);
         const originalBilled = parsed.originalTotalAmount !== undefined ? Number(parsed.originalTotalAmount) : total;
         grossBilledSales += originalBilled;
@@ -363,7 +362,7 @@ export class ReportService {
             }
           } else if (vId && qty > 0) {
             variantGrossSoldUnits[vId] = (variantGrossSoldUnits[vId] || 0) + qty;
-            // Strictly resolve unit cost from costPrice (never fallback to retailPrice/wholesalePrice/price)
+            // Strictly resolve unit cost from costPrice (never fallback to retailPrice/price)
             variantUnitCostMap[vId] = Number(it.variant?.costPrice ?? 0);
           }
         }
@@ -409,9 +408,7 @@ export class ReportService {
         ? Array.from(new Set(order.payments.map((p: any) => p.method))).join(', ')
         : rawMethod;
 
-      const orderType = order.source
-        ? (order.source.toUpperCase().includes('WHOLESALE') ? 'Wholesale' : order.source.toUpperCase().includes('RETAIL') ? 'Retail' : order.source)
-        : 'Retail';
+      const orderType = 'Retail';
 
       return {
         id: order.id,
@@ -445,7 +442,7 @@ export class ReportService {
     const orderCount = orders.length;
 
     // ── 2. Net Sales & Accrual Returns Reconciliation ──
-    // Invariant: Net Sales = Sum of Billed Invoices (Wholesale + Retail) - Sum of Customer Returns / Credit Notes
+    // Invariant: Net Sales = Sum of Billed Retail Invoices - Sum of Customer Returns / Credit Notes
     const totalReturns = Math.round((periodReturnsTotal + periodReturnBillsTotal) * 100) / 100;
     const netSales = Math.max(0, Math.round((grossBilledSales - totalReturns) * 100) / 100);
     const averageOrderValue = orderCount > 0 ? Math.round((netSales / orderCount) * 100) / 100 : 0;
