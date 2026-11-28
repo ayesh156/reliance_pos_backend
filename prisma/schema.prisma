@@ -14,9 +14,7 @@ datasource db {
 enum Role {
   SUPER_ADMIN
   ADMIN
-  STAFF
   CASHIER
-  REP
 }
 
 enum CustomerType {
@@ -48,62 +46,48 @@ enum ChequeStatus {
   BOUNCED
 }
 
-enum SalesOrderStatus {
-  PENDING
-  CONFIRMED
-  CONVERTED
-  CANCELLED
-}
-
 // ----------------------------------------------------
 // USERS & CUSTOMERS
 // ----------------------------------------------------
 
 model User {
-  id                Int        @id @default(autoincrement())
-  name              String
-  email             String?    @unique
-  phone             String?
-  password          String     @default("")
-  role              Role       @default(STAFF)
-  permissions       String?    @db.LongText
-  active            Boolean    @default(true)
-  
-  assignedCustomers Customer[] @relation("RepCustomers")
-  createdOrders     Order[]    @relation("UserOrders")
-  createdSalesOrders SalesOrder[] @relation("UserSalesOrders")
-  expenses          Expense[]    @relation("UserExpenses")
+  id            Int      @id @default(autoincrement())
+  name          String
+  email         String?  @unique
+  phone         String?
+  password      String   @default("")
+  role          Role     @default(CASHIER)
+  permissions   String?  @db.LongText
+  active        Boolean  @default(true)
 
-  createdAt         DateTime   @default(now())
-  updatedAt         DateTime   @updatedAt
+  createdOrders Order[]  @relation("UserOrders")
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
   @@map("users")
 }
 
 model Customer {
-  id                 Int          @id @default(autoincrement())
-  type               CustomerType @default(RETAIL)
+  id                 Int               @id @default(autoincrement())
+  type               CustomerType      @default(RETAIL)
   name               String
-  phone              String       @unique
-  email              String?      @unique
-  password           String?      // E-commerce login සඳහා
+  phone              String            @unique
+  email              String?           @unique
+  password           String?
   address            String?
   city               String?
   photoUrl           String?
-  outstandingBalance Float        @default(0)
-  creditLimit        Float        @default(0)
-  notes              String?      @db.Text
+  outstandingBalance Float             @default(0)
+  creditLimit        Float             @default(0)
+  notes              String?           @db.Text
   nic                String?
 
-  repId              Int?
-  rep                User?        @relation("RepCustomers", fields: [repId], references: [id])
-
   orders             Order[]
-  salesOrders        SalesOrder[] @relation("CustomerSalesOrders")
   receipts           CustomerReceipt[]
-  // ⭐ Soft delete / Archive support: Keeps sales ledger history while hiding customer from UI
-  isActive           Boolean      @default(true)
-  createdAt          DateTime     @default(now())
-  updatedAt          DateTime     @updatedAt
+  isActive           Boolean           @default(true)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
 
   @@index([name])
   @@index([isActive])
@@ -111,7 +95,7 @@ model Customer {
 }
 
 // ----------------------------------------------------
-// PRODUCTS & VARIANTS (Fast POS Indexing & Search Keys)
+// PRODUCTS, BRANDS & VARIANTS (3-Tier Retail Pricing)
 // ----------------------------------------------------
 
 model Category {
@@ -122,10 +106,23 @@ model Category {
   image       String?   @db.LongText
   status      String    @default("active")
   products    Product[]
-  // ⭐ Soft delete / Hide support: Preserves product relations without database constraint errors
   isActive    Boolean   @default(true)
+
   @@index([isActive])
   @@map("categories")
+}
+
+model Brand {
+  id          Int       @id @default(autoincrement())
+  name        String    @unique
+  slug        String    @unique
+  description String?   @db.Text
+  isActive    Boolean   @default(true) @map("is_active")
+  products    Product[]
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@map("brands")
 }
 
 model Size {
@@ -134,6 +131,7 @@ model Size {
   order     Int      @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
   @@map("sizes")
 }
 
@@ -143,56 +141,57 @@ model Color {
   hexCode   String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
   @@map("colors")
 }
 
 model Product {
-  id          Int              @id @default(autoincrement())
-  name        String
-  slug        String?          @unique
-  description String?          @db.Text
-  searchKey   String?          @db.VarChar(255) // ⭐ POS Search Keywords (e.g. "ts, polo, crew, shirt")
-  categoryId  Int
-  category    Category         @relation(fields: [categoryId], references: [id])
-  variants    ProductVariant[]
-  reviews     Review[]
-  images      ProductImage[]
-  productionOrders ProductionOrder[]
+  id                   Int                   @id @default(autoincrement())
+  name                 String
+  slug                 String?               @unique
+  description          String?               @db.Text
+  searchKey            String?               @db.VarChar(255)
+  categoryId           Int
+  category             Category              @relation(fields: [categoryId], references: [id])
+  brandId              Int?                  @map("brand_id")
+  brand                Brand?                @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  sourceType           String?               @default("IN_HOUSE") @map("source_type")
+  supplierName         String?               @map("supplier_name")
+  variants             ProductVariant[]
+  images               ProductImage[]
   returnInventoryItems ReturnInventoryItem[]
-  finishingLogs FinishingLog[]
-  isFeatured  Boolean          @default(false)
-  // ⭐ Soft delete / Archive support: Retains sales order lines while hiding from POS & Catalog
-  isActive    Boolean          @default(true)
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
+  isFeatured           Boolean               @default(false)
+  isActive             Boolean               @default(true)
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
 
   @@index([name])
   @@index([searchKey])
+  @@index([brandId])
   @@index([isActive])
   @@map("products")
 }
 
 model ProductVariant {
-  id             Int            @id @default(autoincrement())
-  productId      Int
-  product        Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
-  size           String?
-  color          String?
-  sku            String         @unique          // ⭐ Barcode Scanner Scan Unit (e.g. "RL-001-M-BLK")
-  barcode        String?        @unique          // ⭐ EAN/UPC Custom Barcode (Scan Target)
-  costPrice      Float          @default(0)
-  retailPrice    Float                           // POS Retail Unit Price
-  wholesalePrice Float                           // Wholesale Rep Unit Price
-  comparePrice   Float?                          // Strikethrough Price
-  stock          Int            @default(0)
-  
-  images         ProductImage[]
-  orderItems     OrderItem[]
-  salesOrderItems SalesOrderItem[]
-  productionOrders ProductionOrder[]
+  id                   Int                   @id @default(autoincrement())
+  productId            Int
+  product              Product               @relation(fields: [productId], references: [id], onDelete: Cascade)
+  size                 String?
+  color                String?
+  sku                  String                @unique
+  barcode              String?               @unique
+  costPrice            Float                 @default(0)
+  displayPrice         Float?                @default(0) @map("display_price")
+  retailPrice          Float                 @default(0)
+  wholesalePrice       Float                 @default(0)
+  comparePrice         Float?
+  stock                Int                   @default(0)
+
+  images               ProductImage[]
+  orderItems           OrderItem[]
   returnInventoryItems ReturnInventoryItem[]
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
 
   @@index([sku])
   @@index([barcode])
@@ -201,104 +200,72 @@ model ProductVariant {
 }
 
 model ProductImage {
-  id          Int             @id @default(autoincrement())
-  productId   Int
-  product     Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
-  variantId   Int?
-  variant     ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
-  imageUrl    String          @db.LongText
-  order       Int             @default(0)
-  isWebImage  Boolean         @default(false)
-  tag         String?         @default("VARIANT")
-  createdAt   DateTime        @default(now())
+  id         Int             @id @default(autoincrement())
+  productId  Int
+  product    Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variantId  Int?
+  variant    ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  imageUrl   String          @db.LongText
+  order      Int             @default(0)
+  isWebImage Boolean         @default(false)
+  tag        String?         @default("VARIANT")
+  createdAt  DateTime        @default(now())
+
   @@index([productId])
   @@index([variantId])
   @@map("product_images")
 }
 
 // ----------------------------------------------------
-// REVIEWS
+// ORDERS & PAYMENTS (Dual-Level Discount Engine)
 // ----------------------------------------------------
-
-model Review {
-  id            Int           @id @default(autoincrement())
-  productId     Int
-  product       Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
-  reviewerName  String
-  reviewerPhoto String?       @db.LongText
-  description   String?       @db.Text
-  rating        Int           @default(5)
-  images        ReviewImage[]
-  createdAt     DateTime      @default(now())
-  @@map("reviews")
-}
-
-model ReviewImage {
-  id        Int      @id @default(autoincrement())
-  reviewId  Int
-  review    Review   @relation(fields: [reviewId], references: [id], onDelete: Cascade)
-  imageUrl  String   @db.LongText
-  @@map("review_images")
-}
-
-// ----------------------------------------------------
-// ORDERS & PAYMENTS
-// ----------------------------------------------------
-
-model City {
-  id          Int      @id @default(autoincrement())
-  name        String   @unique
-  province    String?
-  shippingFee Float    @default(0)
-  @@map("cities")
-}
 
 model Order {
-  id                Int           @id @default(autoincrement())
-  invoiceNumber     String?       @unique // e.g. "INV-1001" or POS receipt identifier
-  source            OrderSource   @default(ECOMMERCE)
+  id                   Int                   @id @default(autoincrement())
+  invoiceNumber        String?               @unique
+  source               OrderSource           @default(POS_RETAIL)
 
-  userId            Int?
-  user              User?         @relation("UserOrders", fields: [userId], references: [id])
-  
-  customerId        Int?
-  customer          Customer?     @relation(fields: [customerId], references: [id])
-  customerName      String?
-  customerPhone     String?
+  userId               Int?
+  user                 User?                 @relation("UserOrders", fields: [userId], references: [id])
 
-  shippingAddress   String?       @db.Text
-  city              String?
-  province          String?
-  shippingFee       Float         @default(0)
-  totalAmount       Float
-  subtotal          Float         @default(0)
-  discount          Float         @default(0)
-  discountType      String        @default("AMOUNT")
-  discountValue     Float         @default(0)
-  paidAmount        Float         @default(0)
-  settledDueAmount  Float         @default(0)
-  dueDate           DateTime?
-  
-  status            OrderStatus   @default(PENDING)
-  paymentMethod     String?       // "COD", "CARD", "CASH", "CHEQUE", "bank-transfer"
-  paymentReceiptUrl String?
-  notes             String?       @db.Text
-  
-  // Rep Dispatch Tracking (Sent to sales rep / delivery tracking)
-  isDispatched      Boolean       @default(false)
-  dispatchedByRole  String?
-  
-  // Return Bill & Customer Return Credit Auto-Deduction & Cash Refunds
-  isReturnBill        Boolean       @default(false)
-  returnCreditApplied Float         @default(0)
-  refundedCashAmount  Float         @default(0)
+  customerId           Int?
+  customer             Customer?             @relation(fields: [customerId], references: [id])
+  customerName         String?
+  customerPhone        String?
 
-  items             OrderItem[]
-  payments          OrderPayment[]
-  salesOrder        SalesOrder?   @relation("SalesOrderInvoice")
+  shippingAddress      String?               @db.Text
+  city                 String?
+  province             String?
+  shippingFee          Float                 @default(0)
+  grossDisplayTotal    Float?                @default(0) @map("gross_display_total")
+  totalNormalDiscount  Float?                @default(0) @map("total_normal_discount")
+  totalAmount          Float
+  subtotal             Float                 @default(0)
+  billDiscount         Float?                @default(0) @map("bill_discount")
+  discount             Float                 @default(0)
+  discountType         String                @default("AMOUNT")
+  discountValue        Float                 @default(0)
+  paidAmount           Float                 @default(0)
+  settledDueAmount     Float                 @default(0)
+  dueDate              DateTime?
+
+  status               OrderStatus           @default(PAID)
+  paymentMethod        String?
+  paymentReceiptUrl    String?
+  notes                String?               @db.Text
+
+  isDispatched         Boolean               @default(false)
+  dispatchedByRole     String?
+
+  isReturnBill         Boolean               @default(false)
+  returnCreditApplied  Float                 @default(0)
+  refundedCashAmount   Float                 @default(0)
+
+  items                OrderItem[]
+  payments             OrderPayment[]
   returnInventoryItems ReturnInventoryItem[]
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
 
   @@index([customerPhone])
   @@index([status])
@@ -309,20 +276,23 @@ model Order {
 }
 
 model OrderItem {
-  id              Int            @id @default(autoincrement())
-  orderId         Int
-  order           Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  variantId       Int
-  variant         ProductVariant @relation(fields: [variantId], references: [id])
-  quantity        Int
-  unitPrice       Float          @default(0)
-  discount        Float          @default(0)
-  discountType    String         @default("AMOUNT")
-  discountValue   Float          @default(0)
-  price           Float
-  isReturn        Boolean        @default(false)
-  returnReason    String?        @default("UNSOLD")
-  restockedToMain Boolean        @default(false)
+  id                   Int                   @id @default(autoincrement())
+  orderId              Int
+  order                Order                 @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variantId            Int
+  variant              ProductVariant        @relation(fields: [variantId], references: [id])
+  quantity             Int
+  displayPrice         Float?                @default(0) @map("display_price")
+  salePrice            Float?                @default(0) @map("sale_price")
+  normalDiscount       Float?                @default(0) @map("normal_discount")
+  unitPrice            Float                 @default(0)
+  discount             Float                 @default(0)
+  discountType         String                @default("AMOUNT")
+  discountValue        Float                 @default(0)
+  price                Float
+  isReturn             Boolean               @default(false)
+  returnReason         String?               @default("UNSOLD")
+  restockedToMain      Boolean               @default(false)
 
   returnInventoryItems ReturnInventoryItem[]
 
@@ -330,20 +300,20 @@ model OrderItem {
 }
 
 model OrderPayment {
-  id           Int           @id @default(autoincrement())
-  orderId      Int
-  order        Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  amount       Float
-  method       String        // "CHEQUE", "CARD", "CASH"
-  reference    String?       @db.Text // Cheque No / Card Transaction ID
-  chequeDate   DateTime?     // Cheque pass වෙන දිනය
-  chequeStatus ChequeStatus? @default(PENDING)
-  customerReceiptId Int?              @map("customer_receipt_id")
-  customerReceipt   CustomerReceipt?  @relation(fields: [customerReceiptId], references: [id], onDelete: SetNull)
-  createdAt    DateTime      @default(now())
+  id                Int              @id @default(autoincrement())
+  orderId           Int
+  order             Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  amount            Float
+  method            String
+  reference         String?          @db.Text
+  chequeDate        DateTime?
+  chequeStatus      ChequeStatus?    @default(PENDING)
+  customerReceiptId Int?             @map("customer_receipt_id")
+  customerReceipt   CustomerReceipt? @relation(fields: [customerReceiptId], references: [id], onDelete: SetNull)
+  createdAt         DateTime         @default(now())
+
   @@map("order_payments")
 }
-
 
 // ----------------------------------------------------
 // CUSTOMER MASTER RECEIPTS (Bulk / Lump-Sum Settlements)
@@ -351,12 +321,12 @@ model OrderPayment {
 
 model CustomerReceipt {
   id            Int            @id @default(autoincrement())
-  receiptNumber String?        @unique @map("receipt_number") // e.g. "REC-00001"
+  receiptNumber String?        @unique @map("receipt_number")
   customerId    Int            @map("customer_id")
   customer      Customer       @relation(fields: [customerId], references: [id], onDelete: Cascade)
   totalAmount   Float          @map("total_amount")
-  paymentMethod String         @map("payment_method") // "CASH", "CARD", "CHEQUE", "BANK_TRANSFER"
-  reference     String?        @db.Text // Check number, bank transaction ref, notes
+  paymentMethod String         @map("payment_method")
+  reference     String?        @db.Text
   receiptDate   DateTime       @default(now()) @map("receipt_date")
   notes         String?        @db.Text
   payments      OrderPayment[]
@@ -366,86 +336,6 @@ model CustomerReceipt {
   @@index([customerId])
   @@index([receiptDate])
   @@map("customer_receipts")
-}
-
-// ----------------------------------------------------
-// PRESALES ORDERS (Sales Representatives Presales Engine)
-// ----------------------------------------------------
-
-model SalesOrder {
-  id              Int              @id @default(autoincrement())
-  orderNumber     String?          @unique // e.g. "ORD-1001" or "SO-1001"
-  
-  userId          Int?
-  user            User?            @relation("UserSalesOrders", fields: [userId], references: [id])
-  
-  customerId      Int?
-  customer        Customer?        @relation("CustomerSalesOrders", fields: [customerId], references: [id])
-  customerName    String?          // Snapshot for registered customer or name of on-the-fly guest customer
-  customerPhone   String?
-  customerAddress String?          @db.Text
-  customerCity    String?
-  
-  subtotal        Float            @default(0)
-  discount        Float            @default(0)
-  discountType    String           @default("AMOUNT")
-  discountValue   Float            @default(0)
-  totalAmount     Float            @default(0)
-  
-  status          SalesOrderStatus @default(PENDING)
-  notes           String?          @db.Text
-  
-  // Return Mode support
-  isReturnOrder   Boolean          @default(false)
-  
-  // Future "Convert to Invoice" linkage
-  invoiceId       Int?             @unique
-  invoice         Order?           @relation("SalesOrderInvoice", fields: [invoiceId], references: [id])
-  
-  items           SalesOrderItem[]
-  
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
-
-  @@index([customerPhone])
-  @@index([status])
-  @@index([orderNumber])
-  @@index([customerId])
-  @@index([userId])
-  @@map("sales_orders")
-}
-
-model SalesOrderItem {
-  id              Int             @id @default(autoincrement())
-  salesOrderId    Int
-  salesOrder      SalesOrder      @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
-  
-  variantId       Int?
-  variant         ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
-  
-  productName     String?
-  variantName     String?
-  sku             String?
-  imageUrl        String?         @db.LongText
-  
-  quantity        Int             @default(1)
-  unitPrice       Float           @default(0)
-  discount        Float           @default(0)
-  discountType    String          @default("AMOUNT")
-  discountValue   Float           @default(0)
-  totalPrice      Float           @default(0)
-  isReturn        Boolean         @default(false)
-  returnReason    String?         @default("UNSOLD")
-  restockedToMain Boolean         @default(false)
-  
-  notes           String?
-  
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
-
-  @@index([salesOrderId])
-  @@index([variantId])
-  @@map("sales_order_items")
 }
 
 // ----------------------------------------------------
@@ -464,8 +354,8 @@ model ReturnInventoryItem {
   variant      ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
   quantity     Int             @default(0)
   restockedQty Int             @default(0) @map("restocked_qty")
-  reason       String          @default("UNSOLD") // "UNSOLD" or "DAMAGED"
-  status       String          @default("IN_RETURN_STOCK") // "IN_RETURN_STOCK", "RESTOCKED", "SCRAPPED"
+  reason       String          @default("UNSOLD")
+  status       String          @default("IN_RETURN_STOCK")
   notes        String?         @db.Text
   createdAt    DateTime        @default(now()) @map("created_at")
   updatedAt    DateTime        @updatedAt @map("updated_at")
@@ -478,416 +368,14 @@ model ReturnInventoryItem {
   @@map("return_inventory")
 }
 
-model Subscriber {
-  id            Int      @id @default(autoincrement())
-  email         String   @unique
-  subscribedAt  DateTime @default(now())
-  @@map("subscribers")
-}
-
 // ----------------------------------------------------
-// STOREFRONT SETTINGS (Key-Value Engine)
+// POS & SHOP SETTINGS (Key-Value Engine)
 // ----------------------------------------------------
 
 model StorefrontSetting {
   key       String   @id
   value     String   @db.LongText
   updatedAt DateTime @updatedAt
+
   @@map("storefront_settings")
-}
-
-// ----------------------------------------------------
-// RAW MATERIALS & MANUFACTURING ENGINE
-// ----------------------------------------------------
-
-enum RawMaterialUnit {
-  METERS
-  YARDS
-  KILOGRAMS
-  PCS
-  ROLLS
-  CONES
-  PACKS
-}
-
-enum PurchasePaymentStatus {
-  PAID
-  PARTIAL
-  DUE
-}
-
-model RawMaterialShop {
-  id             Int                  @id @default(autoincrement())
-  name           String
-  phone          String?              @db.Text
-  address        String?              @db.Text
-  contactPerson  String?
-  creditBalance  Float                @default(0) // කඩයට ගෙවීමට ඇති හිඟ මුදල
-  
-  purchases      BuyRawMaterial[]
-  payments       SupplierPayment[]    // ⭐ Added relation to track supplier due debt payments
-  // ⭐ Soft delete / Deactivate support: Preserves purchase orders and debt audit logs
-  isActive       Boolean              @default(true)
-  createdAt      DateTime             @default(now())
-  updatedAt      DateTime             @updatedAt
-
-  @@index([name])
-  @@index([isActive])
-  @@map("raw_material_shops")
-}
-
-model RawMaterialItem {
-  id              Int                  @id @default(autoincrement())
-  name            String
-  code            String?              @unique // Item Code (e.g. RM-DNM-001)
-  description     String?              @db.Text
-  unit            RawMaterialUnit      @default(METERS)
-  currentStock    Float                @default(0) // වත්මන් තොග ශේෂය
-  alertThreshold  Float                @default(10) // අඩු වූ විට Alert දෙන අවම සීමාව
-  unitCostAverage Float                @default(0) // සාමාන්‍ය මිලදී ගැනීමේ මිල (Weighted Average Cost)
-
-  purchaseItems   BuyRawMaterialItem[]
-  movements       RawMaterialMovement[] // ⭐ Added relation to track usage, scrap return, and wastage
-  productionUsages ProductionMaterialUsage[]
-  cutLogs         MaterialCutLog[]
-  materialLogs    MaterialLog[]
-  cutAmount       Float                @default(0) @map("cut_amount")
-  remainingAmount Float                @default(0) @map("remaining_amount")
-  // ⭐ Soft delete / Archive support: Retains stock movement ledger and GRN logs
-  isActive        Boolean              @default(true)
-  createdAt       DateTime             @default(now())
-  updatedAt       DateTime             @updatedAt
-
-  @@index([name])
-  @@index([isActive])
-  @@map("raw_material_items")
-}
-
-model BuyRawMaterial {
-  id                  Int                  @id @default(autoincrement())
-  invoiceNumber       String?              // කඩෙන් ලැබෙන බිල්පත් අංකය (Supplier Invoice No)
-  rawMaterialShopId   Int                  @map("raw_material_shop_id")
-  shop                RawMaterialShop      @relation(fields: [rawMaterialShopId], references: [id], onDelete: Cascade)
-  
-  totalAmount         Float                @map("price") // Total bill amount
-  paidAmount          Float                @default(0)   // ගෙවූ මුදල
-  paymentMethod       String?              @default("CASH") // CASH, CREDIT, CHEQUE, BANK_TRANSFER
-  paymentStatus       PurchasePaymentStatus @default(PAID)
-  
-  purchaseDate        DateTime             @map("purchase_date")
-  notes               String?              @db.Text
-  
-  items               BuyRawMaterialItem[]
-  payments            SupplierPayment[]    // ⭐ Added opposite relation for supplier invoice payments
-  createdAt           DateTime             @default(now())
-  updatedAt           DateTime             @updatedAt
-
-  @@index([rawMaterialShopId])
-  @@index([purchaseDate])
-  @@map("buy_raw_materials")
-}
-
-model BuyRawMaterialItem {
-  id                Int             @id @default(autoincrement())
-  buyRawMaterialId  Int             @map("buy_raw_material_id")
-  buyRawMaterial    BuyRawMaterial  @relation(fields: [buyRawMaterialId], references: [id], onDelete: Cascade)
-  
-  rawMaterialItemId Int             @map("raw_material_item_id")
-  rawMaterialItem   RawMaterialItem @relation(fields: [rawMaterialItemId], references: [id], onDelete: Cascade)
-  
-  quantity          Float           // ප්‍රමාණය (Meters, Kg, etc.)
-  pricePerUnit      Float           @map("price_per_unit")
-  rowTotal          Float           @map("row_total") // quantity * pricePerUnit
-  
-  batchNumber       String?         // Roll No හෝ Lot No
-  createdAt         DateTime        @default(now())
-  updatedAt         DateTime        @updatedAt
-
-  @@index([buyRawMaterialId])
-  @@index([rawMaterialItemId])
-  @@map("buy_raw_material_items")
-}
-
-
-// ----------------------------------------------------
-// RAW MATERIAL MOVEMENTS & SUPPLIER PAYMENTS
-// ----------------------------------------------------
-
-enum MaterialMovementType {
-  STOCK_IN        // Initial purchase from supplier
-  PRODUCTION_USE  // Deducted for garment cutting/production
-  SCRAP_RETURN    // Leftover/unused scrap returned back to warehouse
-  DAMAGE_WASTE    // Damaged/wasted materials written off
-  AUDIT_ADJUST    // Stock count correction
-}
-
-model RawMaterialMovement {
-  id                Int                  @id @default(autoincrement())
-  rawMaterialItemId Int                  @map("raw_material_item_id")
-  rawMaterialItem   RawMaterialItem      @relation(fields: [rawMaterialItemId], references: [id], onDelete: Cascade)
-  
-  movementType      MaterialMovementType @map("movement_type")
-  quantity          Float                // Amount moved (Meters, Kg, etc.)
-  previousStock     Float                @map("previous_stock") // Stock balance before
-  newStock          Float                @map("new_stock")      // Stock balance after
-  reference         String?              @db.Text               // Reason/Batch/Style notes
-  recordedBy        Int?                 @map("recorded_by")
-  
-  createdAt         DateTime             @default(now()) @map("created_at")
-
-  @@index([rawMaterialItemId])
-  @@index([movementType])
-  @@index([createdAt])
-  @@map("raw_material_movements")
-}
-
-model SupplierPayment {
-  id                 Int              @id @default(autoincrement())
-  rawMaterialShopId  Int              @map("raw_material_shop_id")
-  shop               RawMaterialShop  @relation(fields: [rawMaterialShopId], references: [id], onDelete: Cascade)
-  
-  buyRawMaterialId   Int?             @map("buy_raw_material_id")
-  buyRawMaterial     BuyRawMaterial?  @relation(fields: [buyRawMaterialId], references: [id], onDelete: SetNull)
-  
-  amount             Float            // Paid amount (Rs.)
-  paymentMethod      String           @default("CASH") @map("payment_method") // CASH, CHEQUE, BANK_TRANSFER
-  reference          String?          @db.Text // Cheque No / Bank Slip
-  paymentDate        DateTime         @default(now()) @map("payment_date")
-  chequeDate         DateTime?        @map("cheque_date")
-  chequeStatus       ChequeStatus?    @default(PENDING) @map("cheque_status")
-  
-  createdAt          DateTime         @default(now()) @map("created_at")
-
-  @@index([rawMaterialShopId])
-  @@index([buyRawMaterialId])
-  @@index([paymentDate])
-  @@map("supplier_payments")
-}
-
-// ----------------------------------------------------
-// GARMENT PRODUCTION & MATERIAL CONSUMPTION
-// ----------------------------------------------------
-
-model ProductionOrder {
-  id              Int                       @id @default(autoincrement())
-  productionNo    String                    @unique @map("production_no")
-  productId       Int                       @map("product_id")
-  product         Product                   @relation(fields: [productId], references: [id], onDelete: Cascade)
-  variantId       Int?                      @map("variant_id")
-  variant         ProductVariant?           @relation(fields: [variantId], references: [id], onDelete: SetNull)
-  targetQuantity  Int                       @default(0) @map("target_quantity")
-  completedQty    Int                       @default(0) @map("completed_qty")
-  status            String                    @default("CUTTING")
-  isStockSynced     Boolean                   @default(false) @map("is_stock_synced")
-  stockSyncedAt     DateTime?                 @map("stock_synced_at")
-  stockSyncedByRole String?                   @map("stock_synced_by_role")
-  reason            String?                   @db.Text
-  notes             String?                   @db.Text
-  productionDate    DateTime                  @default(now()) @map("production_date")
-  targetProducts    String?                   @db.LongText @map("target_products")
-  lineSentQty       Int?                      @default(0) @map("line_sent_qty")
-  cutQty            Int                       @default(0) @map("cut_qty")
-  sewnQty           Int                       @default(0) @map("sewn_qty")
-  sentToWashQty     Int                       @default(0) @map("sent_to_wash_qty")
-  washedQty         Int                       @default(0) @map("washed_qty")
-  yaraAllocated     Float?                    @default(0) @map("yara_allocated")
-  yaraPerPiece      Float?                    @default(0) @map("yara_per_piece")
-  totalProductionCost Float?                  @default(0) @map("total_production_cost")
-  
-  materialUsages  ProductionMaterialUsage[]
-  cutLogs         MaterialCutLog[]
-  materialLogs    MaterialLog[]
-  finishLogs      GarmentFinishLog[]
-  activityLogs    BatchActivityLog[]
-  
-  createdAt       DateTime                  @default(now()) @map("created_at")
-  updatedAt       DateTime                  @updatedAt @map("updated_at")
-
-  @@index([productId])
-  @@index([variantId])
-  @@index([productionDate])
-  @@index([productionNo])
-  @@index([isStockSynced])
-  @@map("production_orders")
-}
-
-model ProductionMaterialUsage {
-  id                Int             @id @default(autoincrement())
-  productionOrderId Int             @map("production_order_id")
-  productionOrder   ProductionOrder @relation(fields: [productionOrderId], references: [id], onDelete: Cascade)
-  rawMaterialId     Int             @map("raw_material_id")
-  rawMaterial       RawMaterialItem @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
-  
-  issuedQty         Float           @map("issued_qty")
-  returnedQty       Float           @default(0) @map("returned_qty")
-  returnedScrap     Float?          @default(0) @map("returned_scrap")
-  netConsumedQty    Float           @map("net_consumed_qty")
-  cutAmount         Float           @default(0) @map("cut_amount")
-  remainingAmount   Float           @default(0) @map("remaining_amount")
-  processDate       DateTime        @default(now()) @map("process_date")
-  unitCost          Float           @default(0) @map("unit_cost")
-  returnReason      String?         @map("return_reason") @db.Text
-  piecesCount       Int?            @default(1) @map("pieces_count")
-  targetProducts    String?         @db.LongText @map("target_products")
-  
-  createdAt         DateTime        @default(now()) @map("created_at")
-  updatedAt         DateTime        @updatedAt @map("updated_at")
-
-  @@index([productionOrderId])
-  @@index([rawMaterialId])
-  @@map("production_material_usages")
-}
-
-model MaterialCutLog {
-  id                Int             @id @default(autoincrement())
-  productionOrderId Int             @map("production_order_id")
-  productionOrder   ProductionOrder @relation(fields: [productionOrderId], references: [id], onDelete: Cascade)
-  rawMaterialId     Int             @map("raw_material_id")
-  rawMaterial       RawMaterialItem @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
-  
-  quantityCut       Float           @map("quantity_cut")
-  cutDate           DateTime        @default(now()) @map("cut_date")
-  loggedByRole      String?         @map("logged_by_role")
-  
-  createdAt         DateTime        @default(now()) @map("created_at")
-  updatedAt         DateTime        @updatedAt @map("updated_at")
-
-  @@index([productionOrderId])
-  @@index([rawMaterialId])
-  @@index([cutDate])
-  @@map("material_cut_logs")
-}
-
-model GarmentFinishLog {
-  id                Int             @id @default(autoincrement())
-  productionOrderId Int             @map("production_order_id")
-  productionOrder   ProductionOrder @relation(fields: [productionOrderId], references: [id], onDelete: Cascade)
-  
-  quantityFinished  Int             @map("quantity_finished")
-  isSyncedToStock   Boolean         @default(false) @map("is_synced_to_stock")
-  syncedAt          DateTime?       @map("synced_at")
-  finishDate        DateTime        @default(now()) @map("finish_date")
-  loggedByRole      String?         @map("logged_by_role")
-  
-  createdAt         DateTime        @default(now()) @map("created_at")
-  updatedAt         DateTime        @updatedAt @map("updated_at")
-
-  @@index([productionOrderId])
-  @@index([finishDate])
-  @@index([isSyncedToStock])
-  @@map("garment_finish_logs")
-}
-
-model BatchActivityLog {
-  id                Int             @id @default(autoincrement())
-  productionOrderId Int             @map("production_order_id")
-  productionOrder   ProductionOrder @relation(fields: [productionOrderId], references: [id], onDelete: Cascade)
-  
-  stage             String          @default("CUTTING")
-  action            String          @default("INITIAL_CUT")
-  notes             String?         @db.Text
-  timestamp         DateTime        @default(now())
-  userId            Int?            @map("user_id")
-  userName          String?         @map("user_name")
-  quantity          Float           @default(0)
-
-  createdAt         DateTime        @default(now()) @map("created_at")
-  updatedAt         DateTime        @updatedAt @map("updated_at")
-
-  @@index([productionOrderId])
-  @@index([stage])
-  @@index([timestamp])
-  @@map("batch_activity_logs")
-}
-
-// ----------------------------------------------------
-// MATERIAL LOGS (Production Fabric & Material Tracking)
-// ----------------------------------------------------
-
-model MaterialLog {
-  id                Int              @id @default(autoincrement())
-  productionOrderId Int?             @map("production_order_id")
-  productionOrder   ProductionOrder? @relation(fields: [productionOrderId], references: [id], onDelete: SetNull)
-  rawMaterialId     Int              @map("raw_material_id")
-  rawMaterial       RawMaterialItem  @relation(fields: [rawMaterialId], references: [id], onDelete: Cascade)
-  
-  cutAmount         Float            @default(0) @map("cut_amount")
-  remainingAmount   Float            @default(0) @map("remaining_amount")
-  wasteAmount       Float            @default(0) @map("waste_amount")
-  unitCost          Float            @default(0) @map("unit_cost")
-  processDate       DateTime         @default(now()) @map("process_date")
-  batchNumber       String           @default("") @map("batch_number")
-  notes             String?          @db.Text
-  loggedByRole      String           @default("STAFF") @map("logged_by_role")
-  
-  createdAt         DateTime         @default(now()) @map("created_at")
-  updatedAt         DateTime         @updatedAt @map("updated_at")
-
-  @@index([productionOrderId])
-  @@index([rawMaterialId])
-  @@index([processDate])
-  @@map("material_logs")
-}
-
-// ----------------------------------------------------
-// FINISHING LOGS (Garment Ironing & Packing Tracking)
-// ----------------------------------------------------
-
-model FinishingLog {
-  id         Int      @id @default(autoincrement())
-  productId  Int      @map("product_id")
-  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
-  actionType String   @default("PACK") @map("action_type")
-  quantity   Int      @default(0)
-  date       DateTime @default(now())
-  createdAt  DateTime @default(now()) @map("created_at")
-  updatedAt  DateTime @updatedAt @map("updated_at")
-
-  @@index([productId])
-  @@index([actionType])
-  @@index([date])
-  @@map("finishing_logs")
-}
-
-// ----------------------------------------------------
-// EXPENSES & EXPENSE CATEGORIES
-// ----------------------------------------------------
-
-model ExpenseCategory {
-  id            Int               @id @default(autoincrement())
-  name          String
-  description   String?           @db.Text
-  isActive      Boolean           @default(true) @map("is_active")
-  parentId      Int?              @map("parent_id")
-  parent        ExpenseCategory?  @relation("ExpenseCategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
-  subCategories ExpenseCategory[] @relation("ExpenseCategoryHierarchy")
-  expenses      Expense[]         @relation("ExpensePrimaryCategory")
-  subExpenses   Expense[]         @relation("ExpenseSubCategory")
-  createdAt     DateTime          @default(now()) @map("created_at")
-  updatedAt     DateTime          @updatedAt @map("updated_at")
-
-  @@index([parentId])
-  @@map("expense_categories")
-}
-
-model Expense {
-  id            Int              @id @default(autoincrement())
-  code          String           @unique
-  date          DateTime         @default(now())
-  categoryId    Int              @map("category_id")
-  category      ExpenseCategory  @relation("ExpensePrimaryCategory", fields: [categoryId], references: [id], onDelete: Restrict)
-  subCategoryId Int?             @map("sub_category_id")
-  subCategory   ExpenseCategory? @relation("ExpenseSubCategory", fields: [subCategoryId], references: [id], onDelete: SetNull)
-  description   String?          @db.Text
-  amount        Float            @default(0)
-  createdById   Int?             @map("created_by_id")
-  createdBy     User?            @relation("UserExpenses", fields: [createdById], references: [id], onDelete: SetNull)
-  createdAt     DateTime         @default(now()) @map("created_at")
-  updatedAt     DateTime         @updatedAt @map("updated_at")
-
-  @@index([categoryId])
-  @@index([subCategoryId])
-  @@index([date])
-  @@index([createdById])
-  @@map("expenses")
 }

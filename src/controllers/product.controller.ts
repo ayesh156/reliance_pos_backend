@@ -1,17 +1,43 @@
 import type { Request, Response } from 'express';
 import productService from '../services/product.service.ts';
-import { sendErrorFrom, sendNoContent } from '../utils/response.ts';
-import { createProductSchema, categoryIdSchema } from '../schemas/product.schema.ts';
+import { sendErrorFrom } from '../utils/response.ts';
+import { createProductSchema, categoryIdSchema, brandIdSchema } from '../schemas/product.schema.ts';
+
+function stripCostPriceForCashier<T>(data: T, role?: string): T {
+  const userRole = String(role || '').toUpperCase();
+  if (userRole === 'ADMIN' || userRole === 'SUPER_ADMIN') {
+    return data;
+  }
+  const redact = (prod: any) => {
+    if (!prod || !Array.isArray(prod.variants)) return prod;
+    return {
+      ...prod,
+      variants: prod.variants.map((v: any) => {
+        const { costPrice: _hidden, ...rest } = v;
+        return rest;
+      }),
+    };
+  };
+  if (Array.isArray(data)) {
+    return data.map(redact) as unknown as T;
+  }
+  return redact(data) as T;
+}
 
 export class ProductController {
-  /** GET /api/products — Fetch with sanitized search & category filter */
+  /** GET /api/products — Fetch with sanitized search, category, brand & source filters */
   async getAll(req: Request, res: Response): Promise<void> {
     try {
       const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : undefined;
       const rawCat = req.query.categoryId;
       const categoryId = rawCat && !isNaN(Number(rawCat)) && Number(rawCat) > 0 ? Number(rawCat) : undefined;
-      const products = await productService.getAllProducts(search, categoryId);
-      res.json(products);
+      const rawBrand = req.query.brandId;
+      const brandId = rawBrand && !isNaN(Number(rawBrand)) && Number(rawBrand) > 0 ? Number(rawBrand) : undefined;
+      const sourceType = typeof req.query.sourceType === 'string' && req.query.sourceType.trim()
+        ? req.query.sourceType.trim().toUpperCase()
+        : undefined;
+      const products = await productService.getAllProducts(search, categoryId, brandId, sourceType);
+      res.json(stripCostPriceForCashier(products, (req as any).user?.role));
     } catch (error) {
       console.error('[ProductController] Error fetching products:', error);
       sendErrorFrom(res, error, 'Failed to fetch products');
@@ -23,22 +49,16 @@ export class ProductController {
     try {
       const idOrSlug = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
       const product = await productService.getProductById(idOrSlug);
-      res.json(product);
+      res.json(stripCostPriceForCashier(product, (req as any).user?.role));
     } catch (error) {
       console.error('[ProductController] Error fetching product:', error);
       sendErrorFrom(res, error, 'Failed to fetch product');
     }
   }
 
-  /** POST /api/products — Create product with variants & images */
+  /** POST /api/products — Create product with variants & images (ADMIN only) */
   async create(req: Request, res: Response): Promise<void> {
     try {
-      const userRole = String((req as any).user?.role || '').toUpperCase();
-      if (userRole === 'REP') {
-        res.status(403).json({ error: 'Forbidden: Representatives cannot create products.' });
-        return;
-      }
-      // Ensure variant stock defaults to 0 if omitted or blank (Production-driven inventory)
       if (req.body.variants) {
         try {
           const raw = typeof req.body.variants === 'string' ? JSON.parse(req.body.variants) : req.body.variants;
@@ -59,6 +79,9 @@ export class ProductController {
         return;
       }
       req.body.categoryId = parsedPayload.data.categoryId;
+      req.body.brandId = parsedPayload.data.brandId ?? null;
+      req.body.sourceType = parsedPayload.data.sourceType;
+      req.body.supplierName = parsedPayload.data.supplierName ?? null;
       const product = await productService.createProduct(req);
       res.status(201).json(product);
     } catch (error) {
@@ -67,14 +90,9 @@ export class ProductController {
     }
   }
 
-  /** PUT /api/products/:id — Update product with strict ID checks */
+  /** PUT /api/products/:id — Update product with strict ID checks (ADMIN only) */
   async update(req: Request, res: Response): Promise<void> {
     try {
-      const userRole = String((req as any).user?.role || '').toUpperCase();
-      if (userRole === 'REP') {
-        res.status(403).json({ error: 'Forbidden: Representatives cannot modify products.' });
-        return;
-      }
       const id = Number(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
       if (!id || isNaN(id) || id <= 0) {
         res.status(400).json({ error: 'Valid positive integer product ID is required' });
@@ -87,6 +105,14 @@ export class ProductController {
           return;
         }
         req.body.categoryId = parsedCat.data;
+      }
+      if (req.body.brandId !== undefined) {
+        const parsedBrand = brandIdSchema.safeParse(req.body.brandId);
+        if (!parsedBrand.success) {
+          res.status(400).json({ error: 'brandId must be a valid positive integer or null' });
+          return;
+        }
+        req.body.brandId = parsedBrand.data ?? null;
       }
       // Ensure variant stock defaults to 0 if omitted or blank, allowing stock of 0
       if (req.body.variants) {
@@ -116,11 +142,6 @@ export class ProductController {
   /** POST /api/products/:productId/images — Upload image for product (WEB) or variant */
   async uploadImage(req: Request, res: Response): Promise<void> {
     try {
-      const userRole = String((req as any).user?.role || '').toUpperCase();
-      if (userRole === 'REP') {
-        res.status(403).json({ error: 'Forbidden: Representatives cannot upload images.' });
-        return;
-      }
       const rawProductId = req.params.productId || req.params.id || req.body.productId;
       const productId = Number(Array.isArray(rawProductId) ? rawProductId[0] : rawProductId);
       if (!productId || isNaN(productId) || productId <= 0) {
@@ -159,11 +180,6 @@ export class ProductController {
 
   async deleteImage(req: Request, res: Response): Promise<void> {
     try {
-      const userRole = String((req as any).user?.role || '').toUpperCase();
-      if (userRole === 'REP') {
-        res.status(403).json({ error: 'Forbidden: Representatives cannot delete product images.' });
-        return;
-      }
       const productId = Number(Array.isArray(req.params.productId) ? req.params.productId[0] : req.params.productId);
       const imageId = Number(Array.isArray(req.params.imageId) ? req.params.imageId[0] : req.params.imageId);
       if (!productId || isNaN(productId) || productId <= 0 || !imageId || isNaN(imageId) || imageId <= 0) {
@@ -181,11 +197,6 @@ export class ProductController {
   /** DELETE /api/products/:id — Delete or archive product safely */
   async remove(req: Request, res: Response): Promise<void> {
     try {
-      const userRole = String((req as any).user?.role || '').toUpperCase();
-      if (userRole === 'REP') {
-        res.status(403).json({ error: 'Forbidden: Representatives cannot delete products.' });
-        return;
-      }
       const id = Number(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id);
       if (!id || isNaN(id) || id <= 0) {
         res.status(400).json({ error: 'Valid positive integer product ID is required' });

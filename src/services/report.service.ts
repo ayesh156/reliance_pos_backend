@@ -10,12 +10,8 @@ export type ReportModule =
   | 'returns'
   | 'inventory'
   | 'products'
-  | 'materials'
-  | 'production'
-  | 'suppliers'
   | 'audit'
-  | 'cheques'
-  | 'expenses';
+  | 'cheques';
 
 export interface DateFilterResult {
   startDate: Date;
@@ -217,14 +213,7 @@ export class ReportService {
       status: { not: OrderStatus.CANCELLED },
     };
     if (repUserId && !isNaN(Number(repUserId)) && Number(repUserId) > 0) {
-      const uId = Number(repUserId);
-      whereClause.AND = whereClause.AND || [];
-      whereClause.AND.push({
-        OR: [
-          { userId: uId },
-          { customer: { is: { repId: uId } } },
-        ],
-      });
+      whereClause.userId = Number(repUserId);
     }
 
     const orders = await prisma.order.findMany({
@@ -268,15 +257,7 @@ export class ReportService {
       status: { not: OrderStatus.CANCELLED },
     };
     if (repUserId && !isNaN(Number(repUserId)) && Number(repUserId) > 0) {
-      const uId = Number(repUserId);
-      returnWhereClause.AND = [
-        {
-          OR: [
-            { userId: uId },
-            { customer: { is: { repId: uId } } },
-          ],
-        },
-      ];
+      returnWhereClause.userId = Number(repUserId);
     }
     const returnActivityOrders = await prisma.order.findMany({
       where: returnWhereClause,
@@ -503,93 +484,32 @@ export class ReportService {
 
     const totalCostOfGoodsSold = Math.max(0, Math.round((grossSoldCost - returnedCost) * 100) / 100);
 
-    const [periodMaterialUsages, periodGrnPurchases, periodExpenses] = await Promise.all([
-      prisma.productionMaterialUsage.findMany({
-        where: {
-          productionOrder: {
-            OR: [
-              { productionDate: { gte: startDate, lte: endDate } },
-              { createdAt: { gte: startDate, lte: endDate } },
-            ],
-            status: { not: 'CANCELLED' },
-          },
-        },
-        select: {
-          netConsumedQty: true,
-          unitCost: true,
-        },
-      }),
-      prisma.buyRawMaterial.findMany({
-        where: {
-          OR: [
-            { purchaseDate: { gte: startDate, lte: endDate } },
-            { createdAt: { gte: startDate, lte: endDate } },
-          ],
-        },
-        select: {
-          totalAmount: true,
-          paidAmount: true,
-        },
-      }),
-      prisma.expense.findMany({
-        where: {
-          date: { gte: startDate, lte: endDate },
-        },
-        include: {
-          category: {
-            select: { id: true, name: true },
-          },
-        },
-      }),
-    ]);
-
-    const totalProductionCost = periodMaterialUsages.reduce(
-      (sum, u) => sum + Number(u.netConsumedQty || 0) * Number(u.unitCost || 0),
-      0
-    );
-
-    const totalGrnExpenses = periodGrnPurchases.reduce(
-      (sum, p) => sum + Number(p.totalAmount || 0),
-      0
-    );
-    const totalGrnPaid = periodGrnPurchases.reduce(
-      (sum, p) => sum + Number(p.paidAmount || 0),
-      0
-    );
-    const totalGrnLiabilities = Math.max(0, totalGrnExpenses - totalGrnPaid);
-
-    const totalExpenses = periodExpenses.reduce(
-      (sum, e) => sum + Number(e.amount || 0),
-      0
-    );
-
-    const expensesByCategoryMap: Record<string, { count: number; total: number; name: string }> = {};
-    for (const exp of periodExpenses) {
-      const catName = exp.category?.name || 'General';
-      if (!expensesByCategoryMap[catName]) {
-        expensesByCategoryMap[catName] = { count: 0, total: 0, name: catName };
-      }
-      expensesByCategoryMap[catName].count += 1;
-      expensesByCategoryMap[catName].total += Number(exp.amount || 0);
+    // Dual-level discount totals from billed orders
+    let grossDisplaySales = 0;
+    let totalNormalDiscount = 0;
+    let totalBillDiscount = 0;
+    for (const o of orders) {
+      const isRet = Boolean(o.isReturnBill || Number(o.totalAmount || 0) < 0);
+      if (isRet) continue;
+      const gDisp = Number((o as any).grossDisplayTotal || 0);
+      const normDisc = Number((o as any).totalNormalDiscount || 0);
+      const billDisc = Number((o as any).billDiscount ?? o.discount ?? 0);
+      grossDisplaySales += gDisp > 0 ? gDisp : Number(o.subtotal || 0);
+      totalNormalDiscount += normDisc;
+      totalBillDiscount += billDisc;
     }
-    const expensesByCategory = Object.values(expensesByCategoryMap).sort((a, b) => b.total - a.total);
 
     // ══════════════════════════════════════════════════════════════════════
-    // CORE FINANCIAL ENGINE & ACCRUAL ACCOUNTING STANDARD (PERMANENT INVARIANTS):
+    // CORE RETAIL P&L ENGINE:
     // 1. Net Sales = Sum of Billed Invoices - Sum of Returns
-    // 2. Cost of Sale (COGS) = Sum of (Sold Qty * Unit Cost) - Sum of (Returned Qty * Unit Cost)
-    // 3. Gross Profit = Net Sales - Cost of Sale
-    // 4. Expenses = Period sum strictly from Expense table (Overheads)
-    // 5. Net Profit = Gross Profit - Expenses
+    // 2. COGS = Sum of (Sold Qty * Cost Price) - Sum of (Returned Qty * Cost Price)
+    // 3. Net Profit = Net Sales - COGS
     // ══════════════════════════════════════════════════════════════════════
     const grossProfit = Math.round((netSales - totalCostOfGoodsSold) * 100) / 100;
     const grossProfitMargin =
       netSales > 0 ? Math.round(((netSales - totalCostOfGoodsSold) / netSales) * 10000) / 100 : 0;
-    const netProfit = Math.round((grossProfit - totalExpenses) * 100) / 100;
-    const netProfitMargin =
-      netSales > 0 ? Math.round((netProfit / netSales) * 10000) / 100 : 0;
-
-    // Legacy operational surplus aliases (preserved for backward compatibility)
+    const netProfit = grossProfit;
+    const netProfitMargin = grossProfitMargin;
     const netOperationalRevenue = netProfit;
     const netOperationalProfit = netProfit;
 
@@ -599,7 +519,10 @@ export class ReportService {
       summary: {
         orderCount,
         grossRevenue: Math.round(grossRevenue * 100) / 100,
-        totalDiscount: Math.round(totalDiscount * 100) / 100,
+        grossDisplaySales: Math.round(grossDisplaySales * 100) / 100,
+        totalNormalDiscount: Math.round(totalNormalDiscount * 100) / 100,
+        totalBillDiscount: Math.round(totalBillDiscount * 100) / 100,
+        totalDiscount: Math.round((totalNormalDiscount + totalBillDiscount || totalDiscount) * 100) / 100,
         totalReturns: Math.round(totalReturns * 100) / 100,
         netSales: Math.round(netSales * 100) / 100,
         totalPaid: Math.round(totalPaid * 100) / 100,
@@ -612,15 +535,15 @@ export class ReportService {
         cogs: Math.round(totalCostOfGoodsSold * 100) / 100,
         grossProfit,
         grossProfitMargin,
-        totalExpenses: Math.round(totalExpenses * 100) / 100,
+        totalExpenses: 0,
         netProfit,
         netProfitMargin,
-        expensesByCategory,
-        totalProductionCost: Math.round(totalProductionCost * 100) / 100,
-        totalGrnPurchases: Math.round(totalGrnExpenses * 100) / 100,
-        totalGrnExpenses: Math.round(totalGrnExpenses * 100) / 100,
-        totalGrnPaid: Math.round(totalGrnPaid * 100) / 100,
-        totalGrnLiabilities: Math.round(totalGrnLiabilities * 100) / 100,
+        expensesByCategory: [],
+        totalProductionCost: 0,
+        totalGrnPurchases: 0,
+        totalGrnExpenses: 0,
+        totalGrnPaid: 0,
+        totalGrnLiabilities: 0,
         netOperationalRevenue,
         netOperationalProfit,
       },
@@ -843,11 +766,19 @@ export class ReportService {
   }
 
   /**
-   * 4. PRODUCTS & VARIANTS SALES VELOCITY REPORT
-   * Evaluates velocity (fast/slow moving SKUs), units sold, and revenue generated per product category.
+   * 4. PRODUCTS, BRANDS & VARIANTS SALES VELOCITY REPORT
+   * Evaluates velocity (fast/slow moving SKUs), units sold, and revenue generated per category and brand.
    */
-  async getProductsReport(dateFilter: DateFilterResult) {
+  async getProductsReport(dateFilter: DateFilterResult, categoryId?: number, brandId?: number) {
     const { startDate, endDate } = dateFilter;
+
+    const productFilter: any = {};
+    if (categoryId && !isNaN(Number(categoryId))) {
+      productFilter.categoryId = Number(categoryId);
+    }
+    if (brandId && !isNaN(Number(brandId))) {
+      productFilter.brandId = Number(brandId);
+    }
 
     // Fetch order items sold during the period
     const orderItems = await prisma.orderItem.findMany({
@@ -856,6 +787,9 @@ export class ReportService {
           createdAt: { gte: startDate, lte: endDate },
           status: { not: OrderStatus.CANCELLED },
         },
+        ...(Object.keys(productFilter).length > 0
+          ? { variant: { product: productFilter } }
+          : {}),
       },
       include: {
         variant: {
@@ -864,7 +798,9 @@ export class ReportService {
               select: {
                 id: true,
                 name: true,
+                sourceType: true,
                 category: { select: { id: true, name: true } },
+                brand: { select: { id: true, name: true } },
               },
             },
           },
@@ -878,6 +814,8 @@ export class ReportService {
       sku: string;
       productName: string;
       categoryName: string;
+      brandName: string;
+      sourceType: string;
       variantName: string;
       soldQty: number;
       totalRevenue: number;
@@ -885,6 +823,7 @@ export class ReportService {
     }>();
 
     const categoryRevenueMap: Record<string, { revenue: number; qty: number }> = {};
+    const brandRevenueMap: Record<string, { revenue: number; qty: number }> = {};
     let totalProductsSold = 0;
     let totalRevenue = 0;
 
@@ -906,6 +845,13 @@ export class ReportService {
       categoryRevenueMap[catName].revenue += rev;
       categoryRevenueMap[catName].qty += qty;
 
+      const brandName = v.product?.brand?.name || 'Unbranded';
+      if (!brandRevenueMap[brandName]) {
+        brandRevenueMap[brandName] = { revenue: 0, qty: 0 };
+      }
+      brandRevenueMap[brandName].revenue += rev;
+      brandRevenueMap[brandName].qty += qty;
+
       const existing = aggregatedMap.get(variantId);
       if (existing) {
         existing.soldQty += qty;
@@ -917,6 +863,8 @@ export class ReportService {
           sku: v.sku || `SKU-${v.id}`,
           productName: v.product?.name || 'Garment Product',
           categoryName: catName,
+          brandName,
+          sourceType: v.product?.sourceType || 'IN_HOUSE',
           variantName: vDesc,
           soldQty: qty,
           totalRevenue: rev,
@@ -937,7 +885,6 @@ export class ReportService {
       };
     });
 
-    // Sort by soldQty descending
     tableItems.sort((a, b) => b.soldQty - a.soldQty);
 
     const categoryBreakdown = Object.entries(categoryRevenueMap).map(([category, val]) => ({
@@ -946,10 +893,17 @@ export class ReportService {
       quantity: val.qty,
     }));
 
+    const brandBreakdown = Object.entries(brandRevenueMap).map(([brand, val]) => ({
+      brand,
+      revenue: Math.round(val.revenue * 100) / 100,
+      quantity: val.qty,
+    })).sort((a, b) => b.revenue - a.revenue);
+
     const topProduct = tableItems.length > 0 ? tableItems[0].productName : 'None';
     const topCategory = categoryBreakdown.length > 0
       ? [...categoryBreakdown].sort((a, b) => b.revenue - a.revenue)[0].category
       : 'None';
+    const topBrand = brandBreakdown.length > 0 ? brandBreakdown[0].brand : 'None';
 
     return {
       module: 'products',
@@ -959,7 +913,9 @@ export class ReportService {
         totalRevenue: Math.round(totalRevenue * 100) / 100,
         topProduct,
         topCategory,
+        topBrand,
         categoryBreakdown,
+        brandBreakdown,
       },
       tableItems,
     };
@@ -972,958 +928,6 @@ export class ReportService {
    * Aggregates warehouse inventory, total cut amount vs remaining balance,
    * weighted average cost valuation, and scrap/wastage logs dynamically filtered by date range.
    */
-  async getMaterialsReport(dateFilter: DateFilterResult) {
-    const { startDate, endDate } = dateFilter;
-
-    const materials = await prisma.rawMaterialItem.findMany({
-      where: {
-        isActive: true,
-      },
-      orderBy: { name: 'asc' },
-    });
-
-    // Fetch movements, MaterialLogs, cutLogs, and usages within the date filter
-    const [movements, materialLogs, cutLogs, materialUsages] = await Promise.all([
-      prisma.rawMaterialMovement.findMany({
-        where: {
-          createdAt: { gte: startDate, lte: endDate },
-        },
-      }),
-      prisma.materialLog.findMany({
-        where: {
-          processDate: { gte: startDate, lte: endDate },
-        },
-      }),
-      prisma.materialCutLog.findMany({
-        where: {
-          cutDate: { gte: startDate, lte: endDate },
-        },
-      }),
-      prisma.productionMaterialUsage.findMany({
-        where: {
-          OR: [
-            { processDate: { gte: startDate, lte: endDate } },
-            { createdAt: { gte: startDate, lte: endDate } },
-          ],
-        },
-      }),
-    ]);
-
-    let totalMaterials = materials.length;
-    let totalStockUnits = 0;
-    let totalValuation = 0;
-    let lowStockCount = 0;
-    let totalCutAmount = 0;
-    let totalRemainingAmount = 0;
-    let totalWasteAmount = 0;
-    let periodScrapQty = 0;
-    let periodDamageWasteQty = 0;
-    let periodScrapValuation = 0;
-
-    // Movement & Cut aggregation maps per material ID
-    const materialScrapMap = new Map<number, number>();
-    const materialCutMap = new Map<number, number>();
-    const materialWasteMap = new Map<number, number>();
-
-    // 1. Process movement logs
-    for (const m of movements) {
-      if (m.movementType === 'SCRAP_RETURN') {
-        periodScrapQty += m.quantity;
-        materialScrapMap.set(m.rawMaterialItemId, (materialScrapMap.get(m.rawMaterialItemId) || 0) + m.quantity);
-      } else if (m.movementType === 'DAMAGE_WASTE') {
-        periodDamageWasteQty += m.quantity;
-        materialWasteMap.set(m.rawMaterialItemId, (materialWasteMap.get(m.rawMaterialItemId) || 0) + m.quantity);
-      } else if (m.movementType === 'PRODUCTION_USE') {
-        materialCutMap.set(m.rawMaterialItemId, (materialCutMap.get(m.rawMaterialItemId) || 0) + m.quantity);
-      }
-    }
-
-    // 2. Process MaterialLog entries
-    for (const ml of materialLogs) {
-      if (ml.cutAmount > 0) {
-        materialCutMap.set(ml.rawMaterialId, (materialCutMap.get(ml.rawMaterialId) || 0) + ml.cutAmount);
-      }
-      if (ml.wasteAmount > 0) {
-        materialWasteMap.set(ml.rawMaterialId, (materialWasteMap.get(ml.rawMaterialId) || 0) + ml.wasteAmount);
-      }
-    }
-
-    // 3. Process MaterialCutLog entries
-    for (const cl of cutLogs) {
-      if (cl.quantityCut > 0) {
-        materialCutMap.set(cl.rawMaterialId, (materialCutMap.get(cl.rawMaterialId) || 0) + cl.quantityCut);
-      }
-    }
-
-    // 4. Process ProductionMaterialUsage entries
-    for (const mu of materialUsages) {
-      const cut = mu.cutAmount > 0 ? mu.cutAmount : Number(mu.netConsumedQty || 0);
-      if (cut > 0) {
-        materialCutMap.set(mu.rawMaterialId, (materialCutMap.get(mu.rawMaterialId) || 0) + cut);
-      }
-      if (mu.returnedQty > 0 || (mu.returnedScrap && mu.returnedScrap > 0)) {
-        const scrap = Number(mu.returnedQty || 0) + Number(mu.returnedScrap || 0);
-        materialScrapMap.set(mu.rawMaterialId, (materialScrapMap.get(mu.rawMaterialId) || 0) + scrap);
-      }
-    }
-
-    const tableItems = materials.map((mat) => {
-      const stock = Number(mat.currentStock || 0);
-      const unitCost = Number(mat.unitCostAverage || 0);
-      const val = stock * unitCost;
-
-      const cutForMat = materialCutMap.get(mat.id) || 0;
-      const scrapForMat = materialScrapMap.get(mat.id) || 0;
-      const wasteForMat = (materialWasteMap.get(mat.id) || 0) + scrapForMat;
-      const remainingForMat = stock;
-
-      totalStockUnits += stock;
-      totalValuation += val;
-      totalCutAmount += cutForMat;
-      totalRemainingAmount += remainingForMat;
-      totalWasteAmount += wasteForMat;
-
-      const isLow = stock <= mat.alertThreshold;
-      if (isLow) lowStockCount += 1;
-
-      periodScrapValuation += scrapForMat * unitCost;
-
-      return {
-        id: mat.id,
-        code: mat.code || `RM-${mat.id}`,
-        name: mat.name,
-        unit: mat.unit,
-        currentStock: Math.round(stock * 100) / 100,
-        alertThreshold: mat.alertThreshold,
-        unitCostAverage: Math.round(unitCost * 100) / 100,
-        totalValuation: Math.round(val * 100) / 100,
-        cutAmount: Math.round(cutForMat * 100) / 100,
-        remainingAmount: Math.round(remainingForMat * 100) / 100,
-        wasteAmount: Math.round(wasteForMat * 100) / 100,
-        periodUsage: Math.round(cutForMat * 100) / 100,
-        periodScrap: Math.round(scrapForMat * 100) / 100,
-        status: isLow ? ('Low Stock' as const) : ('Optimal' as const),
-      };
-    });
-
-    return {
-      module: 'materials',
-      dateFilter,
-      summary: {
-        totalMaterials,
-        totalStockUnits: Math.round(totalStockUnits * 100) / 100,
-        totalValuation: Math.round(totalValuation * 100) / 100,
-        totalCutAmount: Math.round(totalCutAmount * 100) / 100,
-        totalRemainingAmount: Math.round(totalRemainingAmount * 100) / 100,
-        totalWasteAmount: Math.round(totalWasteAmount * 100) / 100,
-        lowStockCount,
-        periodScrapQty: Math.round(periodScrapQty * 100) / 100,
-        periodDamageWasteQty: Math.round(periodDamageWasteQty * 100) / 100,
-        periodScrapValuation: Math.round(periodScrapValuation * 100) / 100,
-      },
-      tableItems,
-    };
-  }
-
-  /**
-   * 6. GARMENT PRODUCTION REPORT
-   * Comprehensive 6-stage production funnel evaluation using stage-specific timestamp aggregations.
-   * Multi-stage date filtering:
-   *  - Total Cut: Sum of quantityCut from MaterialCutLog where cutDate is within range
-   *  - Total Sewn: Sum of quantity from BatchActivityLog (action='SEWN' / 'LOG_SEWN') where timestamp is within range
-   *  - In Wash / Washed: Sum of quantity from BatchActivityLog (stage='WASHING' or wash action) where timestamp is within range
-   *  - Ironed & Packed / Finished: Sum of quantityFinished / quantity from GarmentFinishLog / FinishingLog where date is within range
-   *  - Trend Chart: Maps multi-stage throughput (Cut, Sewn, Wash, Finish) by their respective execution dates
-   */
-  async getProductionReport(dateFilter: DateFilterResult, stageFilter?: string, viewMode: string = 'all') {
-    const { startDate, endDate } = dateFilter;
-
-    // 1. Stage-specific timestamp queries across the active date range
-    const [
-      periodCutLogs,
-      periodLineIntakeLogs,
-      periodSewnLogs,
-      periodWashDispatchLogs,
-      periodWashLogs,
-      periodGarmentFinishLogs,
-      periodFinishingLogs,
-    ] = await Promise.all([
-      // Total Cut: MaterialCutLog within range
-      prisma.materialCutLog.findMany({
-        where: { cutDate: { gte: startDate, lte: endDate } },
-        select: { id: true, quantityCut: true, cutDate: true, productionOrderId: true },
-      }),
-      // Line Intake: BatchActivityLog (action='SEND_TO_LINE' / 'LINE_INTAKE') within range
-      prisma.batchActivityLog.findMany({
-        where: {
-          timestamp: { gte: startDate, lte: endDate },
-          OR: [
-            { action: { in: ['SEND_TO_LINE', 'LINE_INTAKE'] } },
-            { stage: 'LINE', action: { in: ['SEND_TO_LINE', 'LINE_INTAKE'] } },
-          ],
-        },
-        select: { id: true, quantity: true, timestamp: true, productionOrderId: true },
-      }),
-      // Total Sewn: BatchActivityLog (action='SEWN' / 'LOG_SEWN' or stage='LINE' with sewn action) within range
-      prisma.batchActivityLog.findMany({
-        where: {
-          timestamp: { gte: startDate, lte: endDate },
-          OR: [
-            { action: { in: ['SEWN', 'LOG_SEWN'] } },
-            { stage: 'LINE', action: { contains: 'SEWN' } },
-          ],
-        },
-        select: { id: true, quantity: true, timestamp: true, productionOrderId: true },
-      }),
-      // Forwarded to Wash: BatchActivityLog (action='SEND_TO_WASH') within range
-      prisma.batchActivityLog.findMany({
-        where: {
-          timestamp: { gte: startDate, lte: endDate },
-          OR: [
-            { action: 'SEND_TO_WASH' },
-            { stage: 'WASHING', action: 'SEND_TO_WASH' },
-          ],
-        },
-        select: { id: true, quantity: true, timestamp: true, productionOrderId: true },
-      }),
-      // In Wash / Washed: BatchActivityLog (stage='WASHING' or wash action) within range
-      prisma.batchActivityLog.findMany({
-        where: {
-          timestamp: { gte: startDate, lte: endDate },
-          OR: [
-            { stage: 'WASHING' },
-            { action: { in: ['WASH', 'SEND_TO_WASH', 'WASH_COMPLETED'] } },
-          ],
-        },
-        select: { id: true, quantity: true, timestamp: true, productionOrderId: true, action: true, stage: true },
-      }),
-      // Finished: GarmentFinishLog within range
-      prisma.garmentFinishLog.findMany({
-        where: { finishDate: { gte: startDate, lte: endDate } },
-        select: { id: true, quantityFinished: true, finishDate: true, productionOrderId: true, isSyncedToStock: true, syncedAt: true },
-      }),
-      // Finished: FinishingLog (Iron / Pack) within range
-      prisma.finishingLog.findMany({
-        where: { date: { gte: startDate, lte: endDate } },
-        select: { id: true, quantity: true, date: true, actionType: true, productId: true },
-      }),
-    ]);
-
-    // Sum stage logs directly executed within the date range
-    const logCutTotal = periodCutLogs.reduce((acc, c) => acc + (Number(c.quantityCut) || 0), 0);
-    const logLineIntakeTotal = periodLineIntakeLogs.reduce((acc, l) => acc + (Number(l.quantity) || 0), 0);
-    const logSewnTotal = periodSewnLogs.reduce((acc, s) => acc + (Number(s.quantity) || 0), 0);
-    const logWashDispatchTotal = periodWashDispatchLogs.reduce((acc, w) => acc + (Number(w.quantity) || 0), 0);
-    const logWashTotal = periodWashLogs.reduce((acc, w) => acc + (Number(w.quantity) || 0), 0);
-    const logFinishTotal =
-      periodGarmentFinishLogs.reduce((acc, f) => acc + (Number(f.quantityFinished) || 0), 0) +
-      periodFinishingLogs.reduce((acc, f) => acc + (Number(f.quantity) || 0), 0);
-
-    // 2. Fetch all Production Orders active in the period (by order date, updates, or any stage logs)
-    const productionOrders = await prisma.productionOrder.findMany({
-      where: {
-        OR: [
-          { productionDate: { gte: startDate, lte: endDate } },
-          { createdAt: { gte: startDate, lte: endDate } },
-          { updatedAt: { gte: startDate, lte: endDate } },
-          { cutLogs: { some: { cutDate: { gte: startDate, lte: endDate } } } },
-          { activityLogs: { some: { timestamp: { gte: startDate, lte: endDate } } } },
-          { finishLogs: { some: { finishDate: { gte: startDate, lte: endDate } } } },
-        ],
-      },
-      include: {
-        product: {
-          select: {
-            id: true,
-            name: true,
-            images: { select: { id: true, imageUrl: true } },
-          },
-        },
-        variant: { select: { id: true, size: true, color: true, sku: true } },
-        materialUsages: {
-          include: {
-            rawMaterial: { select: { id: true, name: true, code: true, unit: true } },
-          },
-        },
-        cutLogs: {
-          orderBy: { cutDate: 'desc' },
-          include: {
-            rawMaterial: { select: { id: true, name: true, code: true, unit: true } },
-          },
-        },
-        finishLogs: {
-          orderBy: { finishDate: 'desc' },
-        },
-        activityLogs: {
-          orderBy: { timestamp: 'desc' },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    let totalBatches = productionOrders.length;
-    let targetQuantity = 0;
-    let totalMaterialCost = 0;
-    let scrapVariance = 0;
-    let pendingStockSync = 0;
-    let syncedToInventory = 0;
-    let batchFullyFinishedSyncedTotal = 0;
-
-    // 3. Resolve Production Order Table Items with strict (+05:30) period-scoped stage activity & quantities
-    const startMs = startDate.getTime();
-    const endMs = endDate.getTime();
-    const isInRange = (d: Date | string | null | undefined): boolean => {
-      if (!d) return false;
-      const t = new Date(d).getTime();
-      return !Number.isNaN(t) && t >= startMs && t <= endMs;
-    };
-
-    const tableItems = productionOrders.map((batch) => {
-      const target = Number(batch.targetQuantity || 0);
-      const logs: any[] = Array.isArray(batch.activityLogs) ? batch.activityLogs : [];
-
-      // Period-specific Sewing Line logs inside [startDate, endDate]
-      const batchSewnLogsInRange = logs.filter((l: any) => {
-        const act = String(l.action || '').toUpperCase();
-        const isSewn = act === 'SEWN' || act === 'LOG_SEWN' || (l.stage === 'LINE' && act.includes('SEWN'));
-        return isSewn && isInRange(l.timestamp);
-      });
-      const batchPeriodSewn = batchSewnLogsInRange.reduce((acc: number, l: any) => acc + (Number(l.quantity) || 0), 0);
-
-      const batchIntakeLogsInRange = logs.filter((l: any) => {
-        const act = String(l.action || '').toUpperCase();
-        const isIntake = act === 'SEND_TO_LINE' || act === 'LINE_INTAKE' || (l.stage === 'LINE' && act === 'SEND_TO_LINE');
-        return isIntake && isInRange(l.timestamp);
-      });
-      const batchPeriodIntake = batchIntakeLogsInRange.reduce((acc: number, l: any) => acc + (Number(l.quantity) || 0), 0);
-
-      const batchWashDispatchLogsInRange = logs.filter((l: any) => {
-        const act = String(l.action || '').toUpperCase();
-        const isWashDispatch = act === 'SEND_TO_WASH' || (l.stage === 'WASHING' && act.includes('SEND'));
-        return isWashDispatch && isInRange(l.timestamp);
-      });
-      const batchPeriodWashDispatch = batchWashDispatchLogsInRange.reduce((acc: number, l: any) => acc + (Number(l.quantity) || 0), 0);
-
-      const batchWashedLogsInRange = logs.filter((l: any) => {
-        const act = String(l.action || '').toUpperCase();
-        const isWashed = l.stage === 'WASHING' && ['WASH', 'LOG_WASH', 'WASH_COMPLETED', 'STOCK_SYNC'].includes(act);
-        return isWashed && isInRange(l.timestamp);
-      });
-      const batchPeriodWashed = batchWashedLogsInRange.reduce((acc: number, l: any) => acc + (Number(l.quantity) || 0), 0);
-
-      const batchLineLogsInRange = logs.filter((l: any) => {
-        const act = String(l.action || '').toUpperCase();
-        const stg = String(l.stage || '').toUpperCase();
-        return (stg === 'LINE' || ['SEND_TO_LINE', 'LINE_INTAKE', 'LOG_SEWN', 'SEWN', 'SEND_TO_WASH'].includes(act)) && isInRange(l.timestamp);
-      });
-      const batchWashLogsInRange = logs.filter((l: any) => {
-        const act = String(l.action || '').toUpperCase();
-        const stg = String(l.stage || '').toUpperCase();
-        return (stg === 'WASHING' || act.includes('WASH')) && isInRange(l.timestamp);
-      });
-
-      // Period-specific Cutting logs / productionDate inside [startDate, endDate]
-      const cutLogsInRange = (batch.cutLogs || []).filter((c) => isInRange(c.cutDate));
-      const isProdDateInRange = isInRange(batch.productionDate);
-      const hasCutInRange = isProdDateInRange || cutLogsInRange.length > 0;
-      const hasLineInRange = batchLineLogsInRange.length > 0;
-      const hasWashInRange = batchWashLogsInRange.length > 0;
-
-      // Period-specific Finishing & Stock Sync inside [startDate, endDate]
-      const finishLogsInRange = (batch.finishLogs || []).filter((f) => isInRange(f.finishDate));
-      const finishActivityLogsInRange = logs.filter((l: any) => {
-        const act = String(l.action || '').toUpperCase();
-        const stg = String(l.stage || '').toUpperCase();
-        return (stg === 'FINISHING' || act.includes('FINISH') || act === 'STOCK_SYNC' || act === 'FINALIZED') && isInRange(l.timestamp);
-      });
-      const isStockSyncedInRange = Boolean(batch.isStockSynced) && (
-        (batch.stockSyncedAt && isInRange(batch.stockSyncedAt)) ||
-        (!batch.stockSyncedAt && (finishLogsInRange.length > 0 || finishActivityLogsInRange.length > 0))
-      );
-      const hasFinishInRange = finishLogsInRange.length > 0 || finishActivityLogsInRange.length > 0 || isStockSyncedInRange;
-      const hasCompletedInRange = (Boolean(batch.isStockSynced) || String(batch.status || '').toUpperCase() === 'COMPLETED') && (
-        isStockSyncedInRange ||
-        finishLogsInRange.length > 0 ||
-        finishActivityLogsInRange.length > 0 ||
-        (!batch.stockSyncedAt && isInRange(batch.updatedAt))
-      );
-
-      // Stage 1: Materials Cut / Total Intake - primary cutQty, falling back to cut logs or target
-      const loggedCutUnits = (batch.cutLogs || []).reduce((acc, c) => acc + (Number(c.quantityCut) || 0), 0);
-      const batchCutUnits = Number(batch.cutQty > 0 ? batch.cutQty : (loggedCutUnits > 0 ? loggedCutUnits : (target || 0)));
-
-      // Stage 2: In Sewing Line (WIP) -> cutQty - sewnQty
-      const sewnUnits = Number(batch.sewnQty || 0);
-      const batchSewingWip = batch.status !== 'CANCELLED' && batch.status !== 'COMPLETED'
-        ? Math.max(0, (batchCutUnits || Number(batch.lineSentQty || 0)) - sewnUnits)
-        : 0;
-
-      // Stage 3: Total Sewn Output
-      const batchSewnOutput = sewnUnits;
-
-      // Stage 4: In Wash / Washed
-      const batchWashTotal = Number(batch.sentToWashQty || 0) + Number(batch.washedQty || 0);
-
-      // Stage 5: Ironed & Packed / Finished (FinishingLog aggregate or completedQty or washedQty)
-      const loggedFinishedUnits = (batch.finishLogs || []).reduce((acc, f) => acc + (Number(f.quantityFinished) || 0), 0);
-      const batchFinishedUnits = loggedFinishedUnits > 0
-        ? loggedFinishedUnits
-        : (Number(batch.completedQty || 0) > 0
-          ? Number(batch.completedQty)
-          : Number(batch.washedQty || 0));
-
-      const batchIronedPacked = batchFinishedUnits;
-
-      // Stage 6: Fully Finished / Synced to Inventory
-      const batchSynced = (batch.isStockSynced && batch.status !== 'CANCELLED')
-        ? (Number(batch.completedQty || 0) > 0 ? Number(batch.completedQty) : batchFinishedUnits)
-        : 0;
-
-      // Accumulate synced stock metrics for the active period
-      batchFullyFinishedSyncedTotal += batchSynced;
-
-      targetQuantity += target;
-
-      // Overall WIP across sewing & wash
-      const batchWip = batch.status !== 'CANCELLED' && batch.status !== 'COMPLETED'
-        ? Math.max(0, batchCutUnits - batchFinishedUnits)
-        : 0;
-
-      // Stage 6: Inventory Sync State
-      if (batch.status !== 'CANCELLED') {
-        if (batch.isStockSynced) {
-          syncedToInventory += batchFinishedUnits;
-        } else if (batchFinishedUnits > 0) {
-          pendingStockSync += batchFinishedUnits;
-        }
-      }
-
-      // Material cost & scrap calculation
-      let batchCost = 0;
-      let batchReturned = 0;
-      batch.materialUsages.forEach((u) => {
-        const netConsumed = Number(u.netConsumedQty || 0);
-        const cost = Number(u.unitCost || 0);
-        batchCost += netConsumed * cost;
-        const scrap = Number(u.returnedScrap ?? u.returnedQty ?? 0);
-        batchReturned += scrap;
-      });
-
-      if (batchReturned === 0 && Array.isArray(batch.activityLogs)) {
-        batchReturned = batch.activityLogs
-          .filter((a) => a.action === 'RETURNED_SCRAP' || a.action === 'RETURNED' || a.stage === 'SCRAP_RETURN')
-          .reduce((sum, a) => sum + (Number(a.quantity) || 0), 0);
-      }
-
-      totalMaterialCost += batchCost;
-      scrapVariance += batchReturned;
-
-      const vDesc = batch.variant
-        ? [batch.variant.size, batch.variant.color].filter(Boolean).join(' / ')
-        : 'All Sizes';
-
-      // Extract fabric yards (cutQtyYards), roll count (rolls), and raw material name(s)
-      let rawYards = Number((batch as any).yaraAllocated || 0);
-      if (rawYards === 0 && Array.isArray(batch.materialUsages) && batch.materialUsages.length > 0) {
-        rawYards = batch.materialUsages.reduce((s, u) => s + Number(u.issuedQty || 0), 0);
-      }
-      if (rawYards === 0 && loggedCutUnits > 0) {
-        rawYards = loggedCutUnits;
-      }
-      if (rawYards === 0 && Array.isArray(batch.activityLogs)) {
-        for (const al of batch.activityLogs) {
-          const m = String(al.notes || '').match(/Cut\s+([\d.]+)\s*(?:YARDS|Meters|units|yds)?/i);
-          if (m) {
-            rawYards = parseFloat(m[1]) || 0;
-            if (rawYards > 0) break;
-          }
-        }
-      }
-      const cutQtyYards = Math.round(rawYards * 100) / 100;
-
-      let rolls = 0;
-      if (Array.isArray(batch.materialUsages) && batch.materialUsages.length > 0) {
-        rolls = batch.materialUsages.reduce((s, u) => s + Number(u.piecesCount || 0), 0);
-      }
-      if (rolls === 0 && Array.isArray(batch.activityLogs)) {
-        for (const al of batch.activityLogs) {
-          const m = String(al.notes || '').match(/(\d+(?:\.\d+)?)\s*Rolls?/i);
-          if (m) {
-            rolls = parseFloat(m[1]) || 0;
-            if (rolls > 0) break;
-          }
-        }
-      }
-      if (rolls === 0 && Array.isArray(batch.materialUsages) && batch.materialUsages.length > 0) {
-        rolls = 1;
-      }
-
-      const matNamesSet = new Set<string>();
-      (batch.materialUsages || []).forEach((u) => {
-        if (u.rawMaterial?.name) matNamesSet.add(u.rawMaterial.name);
-      });
-      if (matNamesSet.size === 0) {
-        (batch.cutLogs || []).forEach((c) => {
-          if (c.rawMaterial?.name) matNamesSet.add(c.rawMaterial.name);
-        });
-      }
-      const rawMaterialName = matNamesSet.size > 0 ? Array.from(matNamesSet).join(', ') : '-';
-
-      // Stage 1: Period-scoped Cut Yards & Rolls
-      const periodCutQtyYards = hasCutInRange
-        ? (isProdDateInRange
-            ? cutQtyYards
-            : Math.round(cutLogsInRange.reduce((s, c) => s + Number(c.quantityCut || 0), 0) * 100) / 100)
-        : 0;
-      const periodRolls = hasCutInRange ? rolls : 0;
-
-      // Stage 2 & 3: Period-scoped Line Intake, Sewn Output & Sent to Wash
-      const periodLineIntakeQty = batchPeriodIntake;
-      const periodSewnQty = batchPeriodSewn;
-      const periodRemainingToSew = Math.max(0, periodLineIntakeQty - periodSewnQty);
-
-      // Stage 4: Period-scoped Wash Dispatch & Washed Output
-      const periodSentToWashQty = batchPeriodWashDispatch;
-      const periodWashedQty = batchPeriodWashed;
-      const periodPendingAtWash = Math.max(0, periodSentToWashQty - periodWashedQty);
-
-      // Stage 5 & 6: Period-scoped Finished & Synced to Stock
-      const periodLoggedFinished = finishLogsInRange.reduce((acc, f) => acc + (Number(f.quantityFinished) || 0), 0);
-      const periodFinishedQty = periodLoggedFinished > 0
-        ? periodLoggedFinished
-        : (hasFinishInRange ? batchFinishedUnits : 0);
-      const periodSyncedToStockQty = isStockSyncedInRange && batch.status !== 'CANCELLED'
-        ? (periodFinishedQty > 0 ? periodFinishedQty : batchSynced)
-        : 0;
-      const periodPendingSyncQty = (!batch.isStockSynced && batch.status !== 'CANCELLED' && hasFinishInRange)
-        ? periodFinishedQty
-        : 0;
-      const periodReceivedForFinishingQty = periodWashedQty > 0 ? periodWashedQty : periodSentToWashQty;
-
-      // Resolve stage-specific activity dates
-      const findLatestLogDate = (predicate: (l: any) => boolean): string | null => {
-        const matched = (batch.activityLogs || []).filter(predicate);
-        if (matched.length > 0 && matched[0].timestamp) {
-          return new Date(matched[0].timestamp).toISOString();
-        }
-        return null;
-      };
-
-      const lineActivityDate =
-        findLatestLogDate((l) => l.stage === 'LINE' || ['SEND_TO_LINE', 'LINE_INTAKE', 'LOG_SEWN', 'SEWN'].includes(String(l.action || '').toUpperCase())) ||
-        batch.productionDate.toISOString();
-      const washDate =
-        findLatestLogDate((l) => l.stage === 'WASHING' || String(l.action || '').toUpperCase().includes('WASH')) ||
-        batch.productionDate.toISOString();
-      const finishingDate =
-        (batch.finishLogs && batch.finishLogs[0] ? batch.finishLogs[0].finishDate.toISOString() : null) ||
-        findLatestLogDate((l) => l.stage === 'FINISHING' || String(l.action || '').toUpperCase().includes('FINISH')) ||
-        batch.productionDate.toISOString();
-      const completionDate =
-        (batch.stockSyncedAt ? batch.stockSyncedAt.toISOString() : null) ||
-        finishingDate ||
-        batch.productionDate.toISOString();
-
-      const normStage = String(stageFilter || '').toUpperCase();
-      let stageDate = batch.productionDate.toISOString();
-      if (normStage === 'CUTTING') {
-        stageDate = (batch.cutLogs && batch.cutLogs[0] ? batch.cutLogs[0].cutDate.toISOString() : null) || batch.productionDate.toISOString();
-      } else if (
-        normStage === 'SEWING LINE' ||
-        normStage === 'SEWING' ||
-        normStage === 'LINE' ||
-        normStage === 'SEWING_SEWN' ||
-        normStage === 'SEWING_WASH_READY'
-      ) {
-        stageDate = lineActivityDate;
-      } else if (normStage === 'WASHING' || normStage === 'WASH') {
-        stageDate = washDate;
-      } else if (normStage === 'FINISHING / PACKING' || normStage === 'FINISHING' || normStage === 'PACKING') {
-        stageDate = finishingDate;
-      } else if (normStage === 'IN STOCK / COMPLETED' || normStage === 'COMPLETED' || normStage === 'IN STOCK') {
-        stageDate = completionDate;
-      }
-
-      const periodWashReadyQty = Math.max(0, periodSewnQty - periodSentToWashQty);
-      const cumulativeWashReadyQty = Math.max(0, batchSewnOutput - Number(batch.sentToWashQty || 0));
-
-      // Per-batch physical WIP on the Sewing Line floor (unsewn + wash-ready pieces not yet sent to Wash Plant)
-      const totalBatchLineSent = Number(batch.lineSentQty || 0);
-      const totalBatchSentToWash = Number(batch.sentToWashQty || 0);
-      const hasEnteredLine =
-        totalBatchLineSent > 0 ||
-        batchSewnOutput > 0 ||
-        batch.status === 'LINE' ||
-        (batch.activityLogs || []).some(
-          (l: any) =>
-            l.stage === 'LINE' ||
-            ['SEND_TO_LINE', 'LINE_INTAKE', 'LOG_SEWN', 'SEWN'].includes(String(l.action || '').toUpperCase())
-        );
-      const batchLineWipQty =
-        batch.status !== 'CANCELLED' && batch.status !== 'COMPLETED' && !batch.isStockSynced && hasEnteredLine
-          ? Math.max(0, Math.max(totalBatchLineSent, batchSewnOutput) - totalBatchSentToWash)
-          : 0;
-
-      return {
-        id: batch.id,
-        cuttingNo: batch.productionNo,
-        productionNo: batch.productionNo,
-        date: batch.productionDate.toISOString(),
-        stageDate,
-        lineActivityDate,
-        washDate,
-        finishingDate,
-        completionDate,
-        product: batch.product,
-        productName: batch.product?.name || 'Garment Production Order',
-        productImage: batch.product?.images?.[0]?.imageUrl || null,
-        sku: batch.variant?.sku || '-',
-        variant: vDesc,
-        rawMaterialName,
-        rolls: periodRolls,
-        targetQuantity: target,
-        cutQtyYards: periodCutQtyYards,
-        cutQty: periodCutQtyYards,
-        totalCutQtyYards: cutQtyYards,
-        completedQty: periodFinishedQty,
-        finishedQty: periodFinishedQty,
-        washedQty: periodWashedQty,
-        sentToWashQty: periodSentToWashQty,
-        washReadyQty: String(viewMode || 'all').toLowerCase() === 'active' ? cumulativeWashReadyQty : periodWashReadyQty,
-        cumulativeWashReadyQty,
-        pendingAtWash: periodPendingAtWash,
-        sewnQty: periodSewnQty,
-        lineSentQty: periodLineIntakeQty,
-        lineIntakeQty: periodLineIntakeQty,
-        totalLineIntakeQty: totalBatchLineSent,
-        remainingToSew: periodRemainingToSew,
-        receivedForFinishingQty: periodReceivedForFinishingQty,
-        syncedToStockQty: periodSyncedToStockQty,
-        pendingSyncQty: periodPendingSyncQty,
-        periodSewnQty: batchPeriodSewn,
-        periodLineSentQty: batchPeriodIntake,
-        periodWashDispatchQty: batchPeriodWashDispatch,
-        hasCutInRange,
-        hasLineInRange,
-        hasWashInRange,
-        hasFinishInRange,
-        hasCompletedInRange,
-        inSewingWip: batchLineWipQty,
-        lineWipQty: batchLineWipQty,
-        ironedAndPacked: periodFinishedQty,
-        isStockSynced: batch.isStockSynced,
-        stockSyncedAt: batch.stockSyncedAt ? batch.stockSyncedAt.toISOString() : null,
-        stockSyncedByRole: batch.stockSyncedByRole,
-        totalCutUnits: periodCutQtyYards,
-        totalFinishedUnits: periodFinishedQty,
-        wipUnits: batchWip,
-        cutLogsCount: batch.cutLogs?.length || 0,
-        finishLogsCount: batch.finishLogs?.length || 0,
-        lastCutDate: batch.cutLogs && batch.cutLogs[0] ? batch.cutLogs[0].cutDate.toISOString() : null,
-        lastFinishDate: batch.finishLogs && batch.finishLogs[0] ? batch.finishLogs[0].finishDate.toISOString() : null,
-        materialCost: Math.round(batchCost * 100) / 100,
-        productionDate: batch.productionDate.toISOString(),
-        status: batch.status || 'CUTTING',
-        notes: batch.notes,
-        reason: batch.reason,
-        materialUsages: batch.materialUsages,
-        cutLogs: batch.cutLogs,
-        finishLogs: batch.finishLogs,
-        activityLogs: batch.activityLogs,
-      };
-    });
-
-    // Apply strict period-scoped stage & viewMode filtering:
-    // - Every stage matches ONLY batches with actual activity in that stage inside [startDate, endDate] (+05:30).
-    // - 'all' (Historical Stage-Activity Audit Mode): includes progressed/COMPLETED batches that worked in that stage in the period.
-    // - 'active' (Active Only Mode): further restricts to batches currently active/pending in that stage.
-    const normalizedViewMode = String(viewMode || 'all').toLowerCase() === 'active' ? 'active' : 'all';
-    const filteredTableItems = (() => {
-      const norm = String(stageFilter || 'ALL STAGES').toUpperCase();
-      return tableItems.filter((r) => {
-        const st = String(r.status || '').toUpperCase();
-        const isSynced = Boolean(r.isStockSynced);
-
-        if (normalizedViewMode === 'active') {
-          if (norm === 'ALL' || norm === 'ALL STAGES') {
-            return st !== 'COMPLETED' && !isSynced;
-          }
-          if (norm === 'CUTTING') {
-            return r.hasCutInRange && (st === 'CUTTING' || (r.cutQtyYards > 0 && r.lineIntakeQty === 0 && r.sewnQty === 0)) && !isSynced && st !== 'COMPLETED';
-          }
-          if (norm === 'SEWING LINE' || norm === 'SEWING' || norm === 'LINE') {
-            return r.hasLineInRange && (st === 'SEWING' || st === 'LINE' || r.lineIntakeQty > r.sentToWashQty || r.lineIntakeQty > r.sewnQty) && !isSynced && st !== 'COMPLETED';
-          }
-          if (norm === 'SEWING_SEWN') {
-            return r.hasLineInRange && r.sewnQty > 0 && !isSynced && st !== 'COMPLETED';
-          }
-          if (norm === 'SEWING_WASH_READY') {
-            return r.cumulativeWashReadyQty > 0 && !isSynced && st !== 'COMPLETED';
-          }
-          if (norm === 'WASHING' || norm === 'WASH') {
-            return r.hasWashInRange && (st === 'WASHING' || r.sentToWashQty > r.washedQty) && r.finishedQty === 0 && !isSynced && st !== 'COMPLETED';
-          }
-          if (norm === 'FINISHING / PACKING' || norm === 'FINISHING' || norm === 'PACKING') {
-            return r.hasFinishInRange && (st === 'FINISHING' || st === 'FINISHED_PENDING_STOCK' || (r.finishedQty > 0 && !isSynced && st !== 'COMPLETED'));
-          }
-          if (norm === 'IN STOCK / COMPLETED' || norm === 'COMPLETED' || norm === 'IN STOCK') {
-            return r.hasCompletedInRange && (isSynced || st === 'COMPLETED');
-          }
-          return st !== 'COMPLETED' && !isSynced;
-        }
-
-        // Historical Stage-Activity Audit Mode ('all') — strict in-range stage activity
-        if (!stageFilter || norm === 'ALL' || norm === 'ALL STAGES') {
-          return r.hasCutInRange || r.hasLineInRange || r.hasWashInRange || r.hasFinishInRange || r.hasCompletedInRange;
-        }
-        if (norm === 'CUTTING') {
-          return r.hasCutInRange;
-        }
-        if (norm === 'SEWING LINE' || norm === 'SEWING' || norm === 'LINE') {
-          return r.hasLineInRange;
-        }
-        if (norm === 'SEWING_SEWN') {
-          return r.hasLineInRange && r.sewnQty > 0;
-        }
-        if (norm === 'SEWING_WASH_READY') {
-          return r.washReadyQty > 0;
-        }
-        if (norm === 'WASHING' || norm === 'WASH') {
-          return r.hasWashInRange;
-        }
-        if (norm === 'FINISHING / PACKING' || norm === 'FINISHING' || norm === 'PACKING') {
-          return r.hasFinishInRange;
-        }
-        if (norm === 'IN STOCK / COMPLETED' || norm === 'COMPLETED' || norm === 'IN STOCK') {
-          return r.hasCompletedInRange;
-        }
-        return true;
-      });
-    })();
-
-    // 5. Compute true period-scoped funnel totals strictly from filteredTableItems
-    // Guarantees 100% parity between top KPI cards, table TOTAL footer row, CSV, PDF, and section floor pages.
-    const finalTotalCut = Math.round(filteredTableItems.reduce((s, r) => s + Number(r.cutQtyYards || 0), 0) * 100) / 100;
-    const finalTotalLineIntake = Math.round(filteredTableItems.reduce((s, r) => s + Number(r.lineIntakeQty || 0), 0) * 100) / 100;
-    const finalTotalSewn = Math.round(filteredTableItems.reduce((s, r) => s + Number(r.sewnQty || 0), 0) * 100) / 100;
-    const finalTotalWashDispatch = Math.round(filteredTableItems.reduce((s, r) => s + Number(r.sentToWashQty || 0), 0) * 100) / 100;
-    const finalInWash = Math.round(filteredTableItems.reduce((s, r) => s + Number(r.sentToWashQty || 0) + Number(r.washedQty || 0), 0) * 100) / 100;
-    const finalIronedPacked = Math.round(filteredTableItems.reduce((s, r) => s + Number(r.finishedQty || 0), 0) * 100) / 100;
-    const finalInSewingWip = Math.round(filteredTableItems.reduce((s, r) => s + Number(r.lineWipQty || 0), 0) * 100) / 100;
-    const finalWashReadyOnLine = Math.round(
-      filteredTableItems.reduce(
-        (s, r) => (Number(r.lineWipQty || 0) > 0 ? s + Number(r.cumulativeWashReadyQty || 0) : s),
-        0
-      ) * 100
-    ) / 100;
-    const finalUnsewnOnLine = Math.max(0, Math.round((finalInSewingWip - finalWashReadyOnLine) * 100) / 100);
-    const finalWashReadyTotal = Math.round(filteredTableItems.reduce((s, r) => s + Number(r.washReadyQty || 0), 0) * 100) / 100;
-    const finalFullyFinishedSynced = Math.round(filteredTableItems.reduce((s, r) => s + Number(r.syncedToStockQty || 0), 0) * 100) / 100;
-    totalBatches = filteredTableItems.length;
-
-    // 5b. Build Daily Trends strictly from filteredTableItems so chart honors viewMode ('active' vs 'all') and stageFilter 1-to-1
-    const dateTrendsMap: Record<string, { date: string; cutQty: number; sewnQty: number; washedQty: number; finishedQty: number; batchesCount: number }> = {};
-    const getOrInitTrend = (dStr: string) => {
-      if (!dateTrendsMap[dStr]) {
-        dateTrendsMap[dStr] = { date: dStr, cutQty: 0, sewnQty: 0, washedQty: 0, finishedQty: 0, batchesCount: 0 };
-      }
-      return dateTrendsMap[dStr];
-    };
-
-    filteredTableItems.forEach((row) => {
-      if (isInRange(row.productionDate)) {
-        const pDate = new Date(row.productionDate).toISOString().split('T')[0];
-        getOrInitTrend(pDate).batchesCount++;
-      }
-
-      const cutLogs: any[] = Array.isArray(row.cutLogs) ? row.cutLogs : [];
-      cutLogs.forEach((cl) => {
-        if (isInRange(cl.cutDate)) {
-          const dStr = new Date(cl.cutDate).toISOString().split('T')[0];
-          getOrInitTrend(dStr).cutQty += Number(cl.quantityCut) || 0;
-        }
-      });
-
-      const actLogs: any[] = Array.isArray(row.activityLogs) ? row.activityLogs : [];
-      actLogs.forEach((al) => {
-        if (!isInRange(al.timestamp)) return;
-        const dStr = new Date(al.timestamp).toISOString().split('T')[0];
-        const act = String(al.action || '').toUpperCase();
-        if (act === 'SEWN' || act === 'LOG_SEWN' || (al.stage === 'LINE' && act.includes('SEWN'))) {
-          getOrInitTrend(dStr).sewnQty += Number(al.quantity) || 0;
-        }
-        if (al.stage === 'WASHING' || act.includes('WASH')) {
-          getOrInitTrend(dStr).washedQty += Number(al.quantity) || 0;
-        }
-      });
-
-      const finLogs: any[] = Array.isArray(row.finishLogs) ? row.finishLogs : [];
-      finLogs.forEach((fl) => {
-        if (isInRange(fl.finishDate)) {
-          const dStr = new Date(fl.finishDate).toISOString().split('T')[0];
-          getOrInitTrend(dStr).finishedQty += Number(fl.quantityFinished) || 0;
-        }
-      });
-    });
-
-    if (normalizedViewMode === 'all') {
-      periodFinishingLogs.forEach((fl) => {
-        const dStr = new Date(fl.date).toISOString().split('T')[0];
-        getOrInitTrend(dStr).finishedQty += Number(fl.quantity) || 0;
-      });
-    }
-
-    const dailyTrends = Object.values(dateTrendsMap).sort((a, b) => b.date.localeCompare(a.date));
-
-    return {
-      module: 'production',
-      stageFilter: stageFilter || 'ALL STAGES',
-      viewMode: normalizedViewMode,
-      dateFilter,
-      summary: {
-        totalBatches,
-        targetQuantity,
-        completedQuantity: finalIronedPacked,
-        totalMaterialCost: Math.round(totalMaterialCost * 100) / 100,
-        // 6-Stage Production Funnel Metrics
-        totalCutQtyYards: finalTotalCut,
-        totalCutPieces: finalTotalCut,
-        totalLineIntake: finalTotalLineIntake,
-        inSewingWip: finalInSewingWip,
-        washReadyOnLine: finalWashReadyOnLine,
-        unsewnOnLine: finalUnsewnOnLine,
-        totalWashReady: finalWashReadyTotal,
-        totalSewnOutput: finalTotalSewn,
-        totalForwardedToWash: finalTotalWashDispatch,
-        inWashTotal: finalInWash,
-        ironedAndPacked: finalIronedPacked,
-        fullyFinishedSynced: finalFullyFinishedSynced,
-        // Legacy/backward compatibility keys
-        totalMaterialsCut: finalTotalCut,
-        totalGarmentsFinished: finalIronedPacked,
-        pendingStockSync,
-        syncedToInventory: finalFullyFinishedSynced,
-        currentWip: finalInSewingWip,
-        dailyTrends,
-      },
-      tableItems: filteredTableItems,
-    };
-  }
-
-  /**
-   * 7. SUPPLIERS & GRN (GOODS RECEIVED NOTES) REPORT
-   * Inward stock purchases, supplier payment records, and outstanding payables ledger.
-   */
-  async getSuppliersReport(dateFilter: DateFilterResult) {
-    const { startDate, endDate } = dateFilter;
-
-    const suppliers = await prisma.rawMaterialShop.findMany({
-      where: {
-        isActive: true,
-        OR: [
-          { createdAt: { gte: startDate, lte: endDate } },
-          { updatedAt: { gte: startDate, lte: endDate } },
-          {
-            purchases: {
-              some: {
-                OR: [
-                  { purchaseDate: { gte: startDate, lte: endDate } },
-                  { createdAt: { gte: startDate, lte: endDate } },
-                ],
-              },
-            },
-          },
-        ],
-      },
-      include: {
-        purchases: {
-          where: {
-            OR: [
-              { purchaseDate: { gte: startDate, lte: endDate } },
-              { createdAt: { gte: startDate, lte: endDate } },
-            ],
-          },
-        },
-      },
-      orderBy: { name: 'asc' },
-    });
-
-    // Also get recent purchases for the breakdown
-    const recentPurchases = await prisma.buyRawMaterial.findMany({
-      where: {
-        OR: [
-          { purchaseDate: { gte: startDate, lte: endDate } },
-          { createdAt: { gte: startDate, lte: endDate } },
-        ],
-      },
-      include: {
-        shop: { select: { id: true, name: true, phone: true } },
-      },
-      orderBy: { purchaseDate: 'desc' },
-      take: 100,
-    });
-
-    let totalSuppliers = suppliers.length;
-    let totalPurchases = 0;
-    let totalPaid = 0;
-    let totalOutstandingPayables = 0;
-
-    const tableItems = suppliers.map((sup) => {
-      let supPurchases = 0;
-      let supPaid = 0;
-
-      sup.purchases.forEach((p) => {
-        supPurchases += Number(p.totalAmount || 0);
-        supPaid += Number(p.paidAmount || 0);
-      });
-
-      totalPurchases += supPurchases;
-      totalPaid += supPaid;
-      const creditBal = Number(sup.creditBalance || 0);
-      totalOutstandingPayables += creditBal;
-
-      return {
-        supplierId: sup.id,
-        supplierName: sup.name,
-        contactPerson: sup.contactPerson || '-',
-        phone: sup.phone || '-',
-        grnCount: sup.purchases.length,
-        totalPurchases: Math.round(supPurchases * 100) / 100,
-        totalPaid: Math.round(supPaid * 100) / 100,
-        outstandingBalance: Math.round(creditBal * 100) / 100,
-      };
-    });
-
-    const recentPurchaseLogs = recentPurchases.map((p) => {
-      const tot = Number(p.totalAmount || 0);
-      const paid = Number(p.paidAmount || 0);
-      return {
-        id: p.id,
-        grnNo: p.invoiceNumber || `GRN-${String(p.id).padStart(4, '0')}`,
-        supplierName: p.shop?.name || 'Unknown Supplier',
-        date: p.purchaseDate.toISOString(),
-        totalAmount: tot,
-        paidAmount: paid,
-        balanceDue: Math.max(0, tot - paid),
-        paymentStatus: p.paymentStatus,
-      };
-    });
-
-    return {
-      module: 'suppliers',
-      dateFilter,
-      summary: {
-        totalSuppliers,
-        totalPurchases: Math.round(totalPurchases * 100) / 100,
-        totalPaid: Math.round(totalPaid * 100) / 100,
-        totalOutstandingPayables: Math.round(totalOutstandingPayables * 100) / 100,
-        grnCount: recentPurchases.length,
-      },
-      tableItems,
-      recentPurchaseLogs,
-    };
-  }
-
   /**
    * 8. AUDIT & INVOICE EDITS REPORT
    * Modifications audit trail, cashier revision frequency, and financial reconciliations.
@@ -2025,14 +1029,9 @@ export class ReportService {
       console.error('[ReportService.getChequesReport] Warning: reconcileMaturedCheques failed:', err);
     }
 
-    // Fetch all cheque payments linked to non-cancelled orders matching created/assigned rep
+    // Fetch all cheque payments linked to non-cancelled orders
     const repCondition = repUserId && !isNaN(Number(repUserId)) && Number(repUserId) > 0
-      ? {
-          OR: [
-            { userId: Number(repUserId) },
-            { customer: { repId: Number(repUserId) } },
-          ],
-        }
+      ? { userId: Number(repUserId) }
       : {};
 
     const whereClause: any = {
@@ -2213,139 +1212,23 @@ export class ReportService {
   }
 
   /**
-   * 10. EXPENSES & OPERATIONAL OUTFLOWS REPORT
-   * Aggregates period operational expenses, 2-level category breakdown (Primary and Sub),
-   * transaction count, and ledger items.
-   */
-  async getExpensesReport(dateFilter: DateFilterResult, categoryId?: number, subCategoryId?: number) {
-    const { startDate, endDate } = dateFilter;
-    const where: any = {
-      date: { gte: startDate, lte: endDate },
-    };
-
-    let filterCategoryName: string | null = null;
-    let filterSubCategoryName: string | null = null;
-
-    if (categoryId && !isNaN(Number(categoryId)) && Number(categoryId) > 0) {
-      where.categoryId = Number(categoryId);
-      const cat = await prisma.expenseCategory.findUnique({
-        where: { id: Number(categoryId) },
-        select: { name: true },
-      });
-      if (cat) filterCategoryName = cat.name;
-    }
-
-    if (subCategoryId && !isNaN(Number(subCategoryId)) && Number(subCategoryId) > 0) {
-      where.subCategoryId = Number(subCategoryId);
-      const subCat = await prisma.expenseCategory.findUnique({
-        where: { id: Number(subCategoryId) },
-        select: { name: true },
-      });
-      if (subCat) filterSubCategoryName = subCat.name;
-    }
-
-    const expenses = await prisma.expense.findMany({
-      where,
-      orderBy: { date: 'desc' },
-      include: {
-        category: {
-          select: { id: true, name: true },
-        },
-        subCategory: {
-          select: { id: true, name: true },
-        },
-        createdBy: {
-          select: { id: true, name: true, role: true },
-        },
-      },
-    });
-
-    const totalExpenses = expenses.reduce((sum, item) => sum + Number(item.amount || 0), 0);
-    const transactionCount = expenses.length;
-    const avgExpense = transactionCount > 0 ? Math.round((totalExpenses / transactionCount) * 100) / 100 : 0;
-
-    // Primary Category Breakdown
-    const categoryMap: Record<string, { count: number; total: number; name: string }> = {};
-    // Sub-Category Breakdown
-    const subCategoryMap: Record<string, { count: number; total: number; name: string; parentName: string }> = {};
-
-    for (const exp of expenses) {
-      const catName = exp.category?.name || 'Uncategorized';
-      if (!categoryMap[catName]) {
-        categoryMap[catName] = { count: 0, total: 0, name: catName };
-      }
-      categoryMap[catName].count += 1;
-      categoryMap[catName].total += Number(exp.amount || 0);
-
-      const subName = exp.subCategory?.name;
-      if (subName) {
-        const subKey = `${catName} › ${subName}`;
-        if (!subCategoryMap[subKey]) {
-          subCategoryMap[subKey] = { count: 0, total: 0, name: subName, parentName: catName };
-        }
-        subCategoryMap[subKey].count += 1;
-        subCategoryMap[subKey].total += Number(exp.amount || 0);
-      }
-    }
-
-    const categoryBreakdown = Object.values(categoryMap).sort((a, b) => b.total - a.total);
-    const subCategoryBreakdown = Object.values(subCategoryMap).sort((a, b) => b.total - a.total);
-    const topCategory = categoryBreakdown[0]?.name || 'N/A';
-
-    const tableItems = expenses.map((exp) => ({
-      id: exp.id,
-      code: exp.code,
-      date: exp.date.toISOString(),
-      categoryId: exp.categoryId,
-      categoryName: exp.category?.name || '-',
-      subCategoryId: exp.subCategoryId || null,
-      subCategoryName: exp.subCategory?.name || '-',
-      description: exp.description || '',
-      amount: Math.round(Number(exp.amount || 0) * 100) / 100,
-      createdByName: exp.createdBy?.name || 'Staff',
-      createdByRole: exp.createdBy?.role || 'STAFF',
-      createdAt: exp.createdAt.toISOString(),
-    }));
-
-    return {
-      module: 'expenses' as const,
-      dateFilter,
-      filterCategoryName,
-      filterSubCategoryName,
-      summary: {
-        totalExpenses: Math.round(totalExpenses * 100) / 100,
-        transactionCount,
-        avgExpense,
-        categoryCount: categoryBreakdown.length,
-        subCategoryCount: subCategoryBreakdown.length,
-        topCategory,
-        categoryBreakdown,
-        subCategoryBreakdown,
-      },
-      tableItems,
-    };
-  }
-
-  /**
-   * Master Consolidated Audit Compiler:
-   * Aggregates all domain modules (Sales, Returns, Inventory, Products, Materials, Production, GRN, Audit Edits, Expenses)
-   * into a single unified analytical report payload with master executive summary.
+   * Master Consolidated Audit Compiler (Standalone Retail POS):
+   * Aggregates Retail POS domain modules (Sales, Returns, Inventory, Products & Brands, Audit Edits).
    */
   async getConsolidatedReportData(dateFilter: DateFilterResult) {
-    const [sales, returns, inventory, products, materials, production, suppliers, audit, expenses] = await Promise.all([
+    const [sales, returns, inventory, products, audit] = await Promise.all([
       this.getSalesReport(dateFilter),
       this.getReturnsReport(dateFilter),
       this.getInventoryReport(dateFilter),
       this.getProductsReport(dateFilter),
-      this.getMaterialsReport(dateFilter),
-      this.getProductionReport(dateFilter),
-      this.getSuppliersReport(dateFilter),
       this.getAuditReport(dateFilter),
-      this.getExpensesReport(dateFilter),
     ]);
 
     const masterSummary = {
       grossRevenue: sales.summary?.grossRevenue || 0,
+      grossDisplaySales: sales.summary?.grossDisplaySales || 0,
+      totalNormalDiscount: sales.summary?.totalNormalDiscount || 0,
+      totalBillDiscount: sales.summary?.totalBillDiscount || 0,
       netSales: sales.summary?.netSales || 0,
       totalPaid: sales.summary?.totalPaid || 0,
       totalDue: sales.summary?.totalDue || 0,
@@ -2355,24 +1238,16 @@ export class ReportService {
       totalStockUnits: inventory.summary?.totalStockUnits || 0,
       inventoryCostValuation: inventory.summary?.totalCostValuation || 0,
       inventoryRetailValuation: inventory.summary?.totalRetailValuation || 0,
-      materialsValuation: materials.summary?.totalValuation || 0,
-      supplierPurchases: suppliers.summary?.totalPurchases || 0,
-      supplierDebt: suppliers.summary?.totalOutstandingPayables || 0,
-      productionCompletedQty: production.summary?.completedQuantity || 0,
-      productionCutYards: production.summary?.totalCutQtyYards || 0,
       auditedInvoices: audit.summary?.totalInvoicesInPeriod || 0,
       modifiedInvoices: audit.summary?.modifiedInvoicesCount || 0,
 
-      // Core Financial Engine Standards (Permanent Invariants: Sales - COGS = GP | GP - Overheads = NP)
-      totalProductionCost: production.summary?.totalMaterialCost || sales.summary?.totalProductionCost || 0,
+      // Core Retail P&L (Net Sales - COGS = Net Profit)
       costOfGoodsSold: sales.summary?.totalCostOfGoodsSold || 0,
       grossProfit: sales.summary?.grossProfit || 0,
       grossProfitMargin: sales.summary?.grossProfitMargin || 0,
-      totalExpenses: expenses.summary?.totalExpenses || sales.summary?.totalExpenses || 0,
-      netProfit: sales.summary?.netProfit ?? Math.round(((sales.summary?.grossProfit || 0) - (expenses.summary?.totalExpenses || 0)) * 100) / 100,
+      totalExpenses: 0,
+      netProfit: sales.summary?.netProfit || 0,
       netProfitMargin: sales.summary?.netProfitMargin || 0,
-      grnExpenses: suppliers.summary?.totalPurchases || sales.summary?.totalGrnExpenses || 0,
-      grnLiabilities: suppliers.summary?.totalOutstandingPayables || sales.summary?.totalGrnLiabilities || 0,
       appliedDiscounts: sales.summary?.totalDiscount || 0,
       customerCredits: sales.summary?.totalDue || 0,
       netOperationalRevenue: sales.summary?.netProfit || 0,
@@ -2388,11 +1263,7 @@ export class ReportService {
         returns,
         inventory,
         products,
-        materials,
-        production,
-        suppliers,
         audit,
-        expenses,
       },
     };
   }
@@ -2403,33 +1274,23 @@ export class ReportService {
   async getReportData(
     module: ReportModule,
     filter: DateFilterResult,
-    repUserId?: number,
+    userId?: number,
     categoryId?: number,
-    subCategoryId?: number,
-    stageFilter?: string,
-    viewMode?: string
+    brandId?: number
   ) {
     switch (module) {
       case 'sales':
-        return this.getSalesReport(filter, repUserId);
+        return this.getSalesReport(filter, userId);
       case 'returns':
         return this.getReturnsReport(filter);
       case 'inventory':
         return this.getInventoryReport(filter);
       case 'products':
-        return this.getProductsReport(filter);
-      case 'materials':
-        return this.getMaterialsReport(filter);
-      case 'production':
-        return this.getProductionReport(filter, stageFilter, viewMode);
-      case 'suppliers':
-        return this.getSuppliersReport(filter);
+        return this.getProductsReport(filter, categoryId, brandId);
       case 'audit':
         return this.getAuditReport(filter);
       case 'cheques':
-        return this.getChequesReport(filter, repUserId);
-      case 'expenses':
-        return this.getExpensesReport(filter, categoryId, subCategoryId);
+        return this.getChequesReport(filter, userId);
       default:
         throw new HttpException(400, `Unsupported report domain module: ${module}`);
     }

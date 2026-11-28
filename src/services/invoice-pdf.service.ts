@@ -164,16 +164,18 @@ export class InvoicePdfService {
     const settledDue = Number(order.settledDueAmount || 0);
     const remainingChange = Math.max(0, Math.round((tendered - paidAmount - settledDue) * 100) / 100);
     const balanceDue = Math.max(0, Math.round((total - paidAmount) * 100) / 100);
-    const discountVal = Number(order.discountAmount ?? order.discount ?? 0);
+    const discountVal = Number(order.billDiscount ?? order.discountAmount ?? order.discount ?? 0);
+    const normalDiscountVal = Number(order.totalNormalDiscount ?? 0);
     const subtotalVal = Number(order.subtotal || (total + discountVal) || 0);
+    const grossDisplayVal = Number(order.grossDisplayTotal || (subtotalVal + normalDiscountVal) || subtotalVal);
 
     const isPercentDiscount = order.discountType === 'PERCENT' || (!order.discountType && Number(order.discountRate) > 0);
     const rawDiscountVal = Number(order.discountValue ?? order.discountRate ?? 0);
     const computedPercent = subtotalVal > 0 ? (discountVal / subtotalVal) * 100 : 0;
     const displayPercent = rawDiscountVal > 0 ? rawDiscountVal : Math.round(computedPercent * 10) / 10;
     const discountDisplay = isPercentDiscount && displayPercent > 0
-      ? `Discount (${displayPercent}%):`
-      : 'Discount (Rs.):';
+      ? `Bill Discount (${displayPercent}%):`
+      : 'Bill Discount (Rs.):';
 
     const isCreditOrder = paymentMethodLabel.includes('CREDIT') || balanceDue > 0;
     const currentBillCredit = isCreditOrder ? balanceDue : 0;
@@ -603,6 +605,22 @@ export class InvoicePdfService {
 
     const formatNumber = (num: number) => Number(num || 0).toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+    // 0. Gross Display Total & Normal Item Discount (when display price > sale price)
+    if (!isReturnBill && normalDiscountVal > 0) {
+      renderSummaryRow('Gross Display Total', `Rs ${formatNumber(grossDisplayVal)}`, {
+        isBold: false,
+        fontSize: 8.5,
+        labelColor: '#444444',
+        valColor: '#000000'
+      });
+      renderSummaryRow('Normal Item Discount', `- Rs ${formatNumber(normalDiscountVal)}`, {
+        isBold: true,
+        fontSize: 8.5,
+        labelColor: '#222222',
+        valColor: '#000000'
+      });
+    }
+
     // 1. Sub Total
     const displaySubTotal = isReturnBill ? Math.abs(Number(order.totalAmount || total)) : subtotalVal;
     renderSummaryRow('Sub Total', `Rs ${formatNumber(displaySubTotal)}`, {
@@ -612,12 +630,23 @@ export class InvoicePdfService {
       valColor: '#000000'
     });
 
-    // Discount if present
+    // Bill Discount if present
     if (discountVal > 0) {
       renderSummaryRow(discountDisplay, `- Rs ${discountVal.toLocaleString('en-LK', { minimumFractionDigits: 2 })}`, {
         isBold: true,
         fontSize: 9,
         labelColor: '#000000',
+        valColor: '#000000'
+      });
+    }
+
+    // Total Customer Savings if any discount was applied
+    const totalSavings = normalDiscountVal + discountVal;
+    if (!isReturnBill && totalSavings > 0) {
+      renderSummaryRow('Total Savings', `Rs ${formatNumber(totalSavings)}`, {
+        isBold: true,
+        fontSize: 8.5,
+        labelColor: '#222222',
         valColor: '#000000'
       });
     }

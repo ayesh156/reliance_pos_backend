@@ -40,16 +40,12 @@ interface KpiCard {
 }
 
 const MODULE_TITLES: Record<ReportModule, string> = {
-  sales: 'SALES & REVENUE REPORT',
+  sales: 'SALES & PROFIT REPORT',
   returns: 'RETURNS & RESTOCKING AUDIT',
   inventory: 'INVENTORY & STOCK VALUATION',
-  products: 'PRODUCTS & SALES VELOCITY',
-  materials: 'RAW MATERIALS & FABRIC LEDGER',
-  production: 'GARMENT PRODUCTION & PIPELINE AUDIT',
-  suppliers: 'SUPPLIERS & GOODS RECEIVED NOTES',
+  products: 'PRODUCTS & BRANDS VELOCITY',
   audit: 'INVOICE MODIFICATIONS & AUDIT',
   cheques: 'CHEQUE LEDGER & REALIZATION FORECAST',
-  expenses: 'EXPENSES & OPERATIONAL OUTFLOWS',
 };
 
 /**
@@ -214,31 +210,6 @@ function getModuleColumns(module: ReportModule, stageFilter?: string): (ColumnDe
         { header: 'VELOCITY', width: 35.28, align: 'center', key: 'velocity' },
       ];
 
-    case 'materials':
-      return [
-        { header: 'CODE', width: 70, key: 'code' },
-        { header: 'MATERIAL NAME', width: 130, key: 'name' },
-        { header: 'UNIT', width: 45, align: 'center', key: 'unit' },
-        { header: 'BALANCE', width: 55, align: 'right', key: 'currentStock' },
-        { header: 'ALERT', width: 45, align: 'right', key: 'alertThreshold' },
-        { header: 'AVG COST', width: 55, align: 'right', key: 'unitCostAverage', format: (v) => formatCurrency(v).replace('Rs. ', '') },
-        { header: 'VALUATION', width: 65, align: 'right', key: 'totalValuation', format: (v) => formatCurrency(v).replace('Rs. ', '') },
-        { header: 'STATUS', width: 45.28, align: 'center', key: 'status' },
-      ];
-
-    case 'production':
-      return getProductionStageColumns(stageFilter);
-
-    case 'suppliers':
-      return [
-        { header: 'SUPPLIER NAME', width: 140, key: 'supplierName' },
-        { header: 'CONTACT', width: 85, key: 'phone' },
-        { header: 'GRN COUNT', width: 55, align: 'center', key: 'grnCount' },
-        { header: 'PURCHASES', width: 75, align: 'right', key: 'totalPurchases', format: (v) => formatCurrency(v).replace('Rs. ', '') },
-        { header: 'PAID', width: 75, align: 'right', key: 'totalPaid', format: (v) => formatCurrency(v).replace('Rs. ', '') },
-        { header: 'OUTSTANDING', width: 80.28, align: 'right', key: 'outstandingBalance', format: (v) => formatCurrency(v).replace('Rs. ', '') },
-      ];
-
     case 'audit':
       return [
         { header: 'INV #', width: 60, key: 'invoiceNumber' },
@@ -288,16 +259,6 @@ function getModuleColumns(module: ReportModule, stageFilter?: string): (ColumnDe
           },
         },
       ];
-
-    case 'expenses':
-      return [
-        { header: 'EXP #', width: 60, key: 'code' },
-        { header: 'DATE', width: 60, key: 'date', format: (d) => String(d).split('T')[0] },
-        { header: 'PRIMARY CATEGORY', width: 85, key: 'categoryName' },
-        { header: 'SUB-CATEGORY', width: 80, key: 'subCategoryName', format: (v) => v || '-' },
-        { header: 'DESCRIPTION', width: 140.28, key: 'description', format: (v) => v || '-' },
-        { header: 'AMOUNT', width: 80, align: 'right', key: 'amount', format: (v) => formatCurrency(v).replace('Rs. ', '') },
-      ];
   }
 }
 
@@ -317,17 +278,10 @@ function getModuleKpiCards(
       { label: 'NET SALES', value: formatCurrency(sum.netSales) },
       { label: 'COST OF SALE (COGS)', value: formatCurrency(sum.totalCostOfGoodsSold || sum.costOfGoodsSold) },
       { label: 'GROSS PROFIT', value: formatCurrency(sum.grossProfit) },
-      { label: 'EXPENSES', value: formatCurrency(sum.totalExpenses) },
+      { label: 'COGS', value: formatCurrency(sum.totalCostOfGoodsSold) },
       { label: 'NET PROFIT', value: formatCurrency(sum.netProfit) },
       { label: 'TOTAL PAID', value: formatCurrency(sum.totalPaid) },
       { label: 'OUTSTANDING DUE', value: formatCurrency(sum.totalDue) }
-    );
-  } else if (module === 'expenses') {
-    cards.push(
-      { label: 'TOTAL EXPENSES', value: formatCurrency(sum.totalExpenses) },
-      { label: 'TRANSACTIONS', value: String(sum.transactionCount || 0) },
-      { label: 'CATEGORIES', value: String(sum.categoryCount || 0) },
-      { label: 'TOP CATEGORY', value: String(sum.topCategory || 'N/A') }
     );
   } else if (module === 'returns') {
     cards.push(
@@ -348,53 +302,7 @@ function getModuleKpiCards(
       { label: 'UNITS SOLD', value: `${sum.totalProductsSold || 0} Pcs` },
       { label: 'TOTAL REVENUE', value: formatCurrency(sum.totalRevenue) },
       { label: 'TOP PRODUCT', value: String(sum.topProduct || 'N/A') },
-      { label: 'TOP CATEGORY', value: String(sum.topCategory || 'N/A') }
-    );
-  } else if (module === 'materials') {
-    cards.push(
-      { label: 'MATERIAL ITEMS', value: String(sum.totalMaterials || 0) },
-      { label: 'STOCK BALANCE', value: `${sum.totalStockUnits || 0}` },
-      { label: 'STOCK VALUATION', value: formatCurrency(sum.totalValuation) },
-      { label: 'SCRAP/WASTE QTY', value: `${sum.periodScrapQty || 0}` }
-    );
-  } else if (module === 'production') {
-    const normStage = String(stageFilter || '').toUpperCase();
-    const isActiveMode = String(viewMode || 'all').toLowerCase() === 'active';
-    const totalWashReadyOnLine =
-      sum.washReadyOnLine !== undefined
-        ? Number(sum.washReadyOnLine)
-        : (tableItems || []).reduce(
-            (s, r) => (Number(r.lineWipQty || 0) > 0 ? s + Number(r.cumulativeWashReadyQty ?? r.washReadyQty ?? 0) : s),
-            0
-          );
-    const totalWashReady = (tableItems || []).reduce((s, r) => s + Number(r.washReadyQty ?? 0), 0);
-
-    const card2Label = isActiveMode ? '2. IN SEWING LINE (WIP)' : '2. TOTAL LINE INTAKE';
-    const card2Val = isActiveMode
-      ? Number(sum.inSewingWip || sum.currentWip || 0)
-      : Number(sum.totalLineIntake || 0);
-
-    const card3Label = isActiveMode ? '3. SEWN / WASH READY (ON LINE)' : '3. SEWN OUTPUT / WASH READY';
-    const card3Val = isActiveMode
-      ? totalWashReadyOnLine
-      : normStage === 'SEWING_WASH_READY'
-      ? totalWashReady
-      : Number(sum.totalSewnOutput || 0);
-
-    cards.push(
-      { label: '1. TOTAL CUT QTY (YARD)', value: `${formatAmountNum(sum.totalCutQtyYards || sum.totalCutPieces || sum.totalMaterialsCut || 0)} Yards` },
-      { label: card2Label, value: `${formatAmountNum(card2Val)} Pcs` },
-      { label: card3Label, value: `${formatAmountNum(card3Val)} Pcs` },
-      { label: '4. IN WASH / WASHED', value: `${formatAmountNum(sum.inWashTotal || 0)} Pcs` },
-      { label: '5. IRONED & PACKED', value: `${formatAmountNum(sum.ironedAndPacked || sum.completedQuantity || 0)} Pcs` },
-      { label: '6. FINISHED / SYNCED', value: `${formatAmountNum(sum.fullyFinishedSynced || sum.syncedToInventory || 0)} Pcs` }
-    );
-  } else if (module === 'suppliers') {
-    cards.push(
-      { label: 'SUPPLIERS', value: String(sum.totalSuppliers || 0) },
-      { label: 'TOTAL PURCHASES', value: formatCurrency(sum.totalPurchases) },
-      { label: 'TOTAL PAID', value: formatCurrency(sum.totalPaid) },
-      { label: 'OUTSTANDING DEBT', value: formatCurrency(sum.totalOutstandingPayables) }
+      { label: 'TOP BRAND', value: String(sum.topBrand || sum.topCategory || 'N/A') }
     );
   } else if (module === 'audit') {
     cards.push(
@@ -774,41 +682,10 @@ export class ReportPdfService {
     });
 
     const activeStage = stageFilter || reportData?.stageFilter;
-    let reportTitle = MODULE_TITLES[module] || 'EXECUTIVE BUSINESS REPORT';
-    if (module === 'production') {
-      const normStage = String(activeStage || 'ALL STAGES').toUpperCase();
-      const shortStageMap: Record<string, string> = {
-        'ALL': '',
-        'ALL STAGES': '',
-        'CUTTING': 'CUTTING',
-        'SEWING LINE': 'SEWING',
-        'SEWING': 'SEWING',
-        'LINE': 'SEWING',
-        'SEWING_SEWN': 'SEWN',
-        'SEWING_WASH_READY': 'WASH READY',
-        'WASHING': 'WASHING',
-        'WASH': 'WASHING',
-        'FINISHING / PACKING': 'FINISHING',
-        'FINISHING': 'FINISHING',
-        'PACKING': 'FINISHING',
-        'IN STOCK / COMPLETED': 'COMPLETED',
-        'COMPLETED': 'COMPLETED',
-        'IN STOCK': 'COMPLETED',
-      };
-      const shortTag = shortStageMap[normStage] ?? normStage;
-      reportTitle = shortTag ? `PRODUCTION AUDIT [${shortTag}]` : 'PRODUCTION AUDIT [ALL]';
-    }
-    let dateLabel = reportData.dateFilter?.presetLabel || 'All Recorded History';
-    if (module === 'expenses' && (reportData.filterCategoryName || reportData.filterSubCategoryName)) {
-      const scopeParts: string[] = [];
-      if (reportData.filterCategoryName) scopeParts.push(`Primary: ${reportData.filterCategoryName}`);
-      if (reportData.filterSubCategoryName) scopeParts.push(`Sub: ${reportData.filterSubCategoryName}`);
-      dateLabel = `${dateLabel} | Scope: ${scopeParts.join(' › ')}`;
-    } else if (module === 'production' && activeStage && activeStage.toUpperCase() !== 'ALL STAGES' && activeStage.toUpperCase() !== 'ALL') {
-      dateLabel = `${dateLabel} | Stage: ${activeStage}`;
-    }
+    const reportTitle = MODULE_TITLES[module] || 'EXECUTIVE BUSINESS REPORT';
+    const dateLabel = reportData.dateFilter?.presetLabel || 'All Recorded History';
     const generatedTimestamp = formatReportTimestamp();
-    const generatedBy = user?.name ? `${user.name} (${user.role || 'Staff'})` : 'System Administrator';
+    const generatedBy = user?.name ? `${user.name} (${user.role || 'Cashier'})` : 'System Administrator';
 
     const renderHeader = () => {
       return this.drawHeader(doc, reportTitle, dateLabel, generatedTimestamp, generatedBy);
@@ -842,10 +719,6 @@ export class ReportPdfService {
     // Continuation pages (Page 2+) start at compact top margin (36pt) with table headers only — corporate letterhead is Page 1 only
     const continuationTopY = () => 36;
     curY = this.drawTableRows(doc, columns, rows, curY, continuationTopY);
-
-    if (module === 'production' && rows.length > 0) {
-      curY = this.drawTableTotalsRow(doc, columns, rows, curY, continuationTopY);
-    }
 
     // ── Sign-Off Block ──
     this.drawSignOff(doc, curY, continuationTopY);
@@ -984,9 +857,6 @@ export class ReportPdfService {
       'returns',
       'inventory',
       'products',
-      'materials',
-      'production',
-      'suppliers',
       'audit',
     ];
 

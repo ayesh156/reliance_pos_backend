@@ -1,11 +1,14 @@
 import { z } from 'zod';
 
 /**
- * Order Line Item Zod Schema
+ * Order Line Item Zod Schema (3-Tier Pricing + Auto Normal Discount)
  */
 export const orderItemSchema = z.object({
   variantId: z.coerce.number().int().positive({ message: 'Valid integer variantId is required' }),
   quantity: z.coerce.number().int({ message: 'Quantity must be an integer' }),
+  displayPrice: z.coerce.number().min(0).optional().default(0),
+  salePrice: z.coerce.number().min(0).optional(),
+  normalDiscount: z.coerce.number().min(0).optional().default(0),
   unitPrice: z.coerce.number().min(0, { message: 'Unit price must be >= 0' }),
   discount: z.coerce.number().min(0).optional().default(0),
   costPrice: z.coerce.number().min(0).optional(),
@@ -46,13 +49,16 @@ export const createPosOrderSchema = z.object({
   creditDue: z.coerce.number().min(0).optional().default(0),
   tenderedAmount: z.coerce.number().optional(),
   changeAmount: z.coerce.number().optional(),
+  grossDisplayTotal: z.coerce.number().min(0).optional().default(0),
+  totalNormalDiscount: z.coerce.number().min(0).optional().default(0),
+  billDiscount: z.coerce.number().min(0).optional().default(0),
   discount: z.coerce.number().min(0).optional().default(0),
   discountType: z.string().optional(),
   discountValue: z.coerce.number().min(0).optional().default(0),
   discountInput: z.coerce.number().min(0).optional(),
   originalTotalAmount: z.coerce.number().optional(),
   previousDue: z.coerce.number().optional(),
-  source: z.string().optional(),
+  source: z.string().optional().default('POS_RETAIL'),
   notes: z.union([z.string(), z.record(z.string(), z.any())]).optional().nullable(),
   splitPayments: z.array(splitPaymentItemSchema).optional(),
   cheques: z.array(chequeItemSchema).optional(),

@@ -133,81 +133,21 @@ export class AuditService {
       }
     }
 
-    // 2. Fetch Production Material Usages & Finished Garments in period
-    const [periodMaterialUsages, productionOrders] = await Promise.all([
-      prisma.productionMaterialUsage.findMany({
-        where: {
-          productionOrder: {
-            OR: [
-              { productionDate: { gte: startDate, lte: endDate } },
-              { createdAt: { gte: startDate, lte: endDate } },
-            ],
-            status: { not: 'CANCELLED' },
-          },
-        },
-        select: {
-          netConsumedQty: true,
-          unitCost: true,
-        },
-      }),
-      prisma.productionOrder.findMany({
-        where: {
-          OR: [
-            { productionDate: { gte: startDate, lte: endDate } },
-            { createdAt: { gte: startDate, lte: endDate } },
-          ],
-          status: { not: 'CANCELLED' },
-        },
-        select: {
-          completedQty: true,
-        },
-      }),
-    ]);
-
-    const totalProductionCost = periodMaterialUsages.reduce(
-      (sum, u) => sum + Number(u.netConsumedQty || 0) * Number(u.unitCost || 0),
-      0
-    );
-    const completedGarments = productionOrders.reduce(
-      (sum, p) => sum + (Number(p.completedQty) || 0),
-      0
-    );
-
-    // 3. Fetch GRN Supplier Purchases in period
-    const grnPurchases = await prisma.buyRawMaterial.findMany({
-      where: {
-        OR: [
-          { purchaseDate: { gte: startDate, lte: endDate } },
-          { createdAt: { gte: startDate, lte: endDate } },
-        ],
-      },
-      select: {
-        totalAmount: true,
-        paidAmount: true,
-      },
-    });
-
-    const totalGrnExpenses = grnPurchases.reduce(
-      (sum, p) => sum + Number(p.totalAmount || 0),
-      0
-    );
-    const totalGrnPaid = grnPurchases.reduce(
-      (sum, p) => sum + Number(p.paidAmount || 0),
-      0
-    );
-    const totalGrnLiabilities = Math.max(0, totalGrnExpenses - totalGrnPaid);
+    // 2. Retail POS Mode: No factory production or GRN procurement tables
+    const totalProductionCost = 0;
+    const completedGarments = 0;
+    const totalGrnExpenses = 0;
+    const totalGrnPaid = 0;
+    const totalGrnLiabilities = 0;
 
     // 4. Exact Mathematical Metrics
     const grossProfit = Math.round((netSales - costOfGoodsSold) * 100) / 100;
     const grossProfitMargin =
       netSales > 0 ? Math.round(((netSales - costOfGoodsSold) / netSales) * 10000) / 100 : 0;
 
-    // Net Operational Revenue formula: Realized Cash Inflow - Direct Production Expenses - GRN Procurement Expenses
-    const netOperationalRevenue =
-      Math.round((totalPaid - totalProductionCost - totalGrnExpenses) * 100) / 100;
-    // Operational Profit: Net Sales minus Production Costs minus GRN Expenses
-    const netOperationalProfit =
-      Math.round((netSales - totalProductionCost - totalGrnExpenses) * 100) / 100;
+    // Net Operational Revenue & Profit (Retail POS: Net Sales - COGS)
+    const netOperationalRevenue = Math.round((totalPaid - costOfGoodsSold) * 100) / 100;
+    const netOperationalProfit = grossProfit;
 
     // 5. Build Waterfall Ledger Items
     const waterfallBreakdown: FinancialWaterfallItem[] = [
@@ -303,8 +243,8 @@ export class AuditService {
       netOperationalRevenue,
       netOperationalProfit,
       waterfallBreakdown,
-      productionBatchesCount: productionOrders.length,
-      grnNotesCount: grnPurchases.length,
+      productionBatchesCount: 0,
+      grnNotesCount: 0,
     };
   }
 

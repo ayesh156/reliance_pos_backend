@@ -58,21 +58,11 @@ export const createCustomer = async (req: Request, res: Response, next: NextFunc
       return res.status(400).json({ error: 'Invalid request body' });
     }
 
-    const userRole = String((req as any).user?.role || '').toUpperCase();
-    const userId = (req as any).user?.id ? Number((req as any).user?.id) : undefined;
     const { id: _forbiddenId, ...safePayload } = req.body;
 
-    // Explicitly parse and preserve opening / old due balance for both Admins and Sales Representatives
+    // Explicitly parse and preserve opening / old due balance
     if (req.body.outstandingBalance !== undefined && req.body.outstandingBalance !== '') {
       safePayload.outstandingBalance = Number(req.body.outstandingBalance) || 0;
-    }
-
-    // Sales Representatives strictly manage wholesale shop partners and auto-link repId
-    if (userRole === 'REP') {
-      safePayload.type = CustomerType.WHOLESALE;
-      if (userId && !safePayload.repId) {
-        safePayload.repId = userId;
-      }
     }
 
     const parsedCustomer = createCustomerSchema.safeParse(safePayload);
@@ -104,21 +94,9 @@ export const updateCustomer = async (req: Request, res: Response, next: NextFunc
       return res.status(400).json({ error: 'Invalid request payload' });
     }
 
-    const userRole = String((req as any).user?.role || '').toUpperCase();
-    if (userRole === 'REP') {
-      const existing = await customerService.getCustomerById(id);
-      if (!existing) {
-        return res.status(404).json({ error: 'Customer not found' });
-      }
-    }
-
     const { id: _forbiddenId, createdAt: _forbiddenCreated, ...safeUpdateData } = req.body;
     if (req.body.outstandingBalance !== undefined) {
       safeUpdateData.outstandingBalance = Number(req.body.outstandingBalance) || 0;
-    }
-
-    if (userRole === 'REP') {
-      safeUpdateData.type = CustomerType.WHOLESALE;
     }
 
     const updated = await customerService.updateCustomer(id, safeUpdateData);
@@ -134,11 +112,6 @@ export const updateCustomer = async (req: Request, res: Response, next: NextFunc
  */
 export const deleteCustomer = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const userRole = String((req as any).user?.role || '').toUpperCase();
-    if (userRole === 'REP') {
-      return res.status(403).json({ error: 'Forbidden: Representatives are not permitted to delete customer records.' });
-    }
-
     const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const id = parseInt(String(rawId), 10);
     if (!id || isNaN(id) || id <= 0) {

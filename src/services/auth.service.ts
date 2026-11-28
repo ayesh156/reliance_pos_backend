@@ -16,44 +16,37 @@ const userSelect = {
   createdAt: true,
 } as const;
 
-/** Default permissions strictly granted to Staff if unconfigured or empty */
-export const DEFAULT_STAFF_PERMISSIONS: string[] = ['production', 'line', 'wash', 'materials'];
-
-/** Default permissions strictly granted to Sales Representatives (REP) */
-export const DEFAULT_REP_PERMISSIONS: string[] = [
+/** Default permissions strictly granted to Cashiers */
+export const DEFAULT_CASHIER_PERMISSIONS: string[] = [
   'pos',
   'invoices',
-  'orders',
   'products',
+  'categories',
+  'brands',
   'customers',
-  'materials',
   'reports',
 ];
-
 
 /** Full system module permissions for Administrators */
 export const ALL_ADMIN_PERMISSIONS: string[] = [
   'pos',
   'invoices',
-  'orders',
   'products',
+  'categories',
+  'brands',
   'customers',
-  'materials',
-  'production',
-  'line',
-  'wash',
   'reports',
   'settings',
 ];
 
 /**
  * Resolves permissions dynamically based on role and stored permissions.
- * - Administrators have full access (all permissions).
- * - If role is STAFF and permissions is null/empty/not set, inject default: ['production', 'line', 'wash', 'materials'].
+ * - Administrators (ADMIN / SUPER_ADMIN) have full access (all permissions).
+ * - Cashiers default to POS, Invoices, Products (read-only), Categories, Brands, Customers, and Reports.
  */
 export function resolveUserPermissions(role: string, permissions: unknown): string[] {
   const normRole = String(role).toUpperCase();
-  if (normRole === 'ADMIN') {
+  if (normRole === 'ADMIN' || normRole === 'SUPER_ADMIN') {
     return ALL_ADMIN_PERMISSIONS;
   }
   let parsedPermissions: any = permissions;
@@ -65,15 +58,9 @@ export function resolveUserPermissions(role: string, permissions: unknown): stri
     }
   }
 
-  if (normRole === 'STAFF') {
+  if (normRole === 'CASHIER') {
     if (!parsedPermissions || !Array.isArray(parsedPermissions) || parsedPermissions.length === 0) {
-      return [...DEFAULT_STAFF_PERMISSIONS];
-    }
-    return parsedPermissions.map(String);
-  }
-    if (normRole === 'REP') {
-    if (!parsedPermissions || !Array.isArray(parsedPermissions) || parsedPermissions.length === 0) {
-      return [...DEFAULT_REP_PERMISSIONS];
+      return [...DEFAULT_CASHIER_PERMISSIONS];
     }
     return parsedPermissions.map(String);
   }
@@ -113,24 +100,14 @@ export class AuthService {
 
     const resolvedPermissions = resolveUserPermissions(user.role, user.permissions);
 
-    if (user.role === 'STAFF' && (!user.permissions || (typeof user.permissions === 'string' && user.permissions.trim() === ''))) {
+    if (user.role === 'CASHIER' && (!user.permissions || (typeof user.permissions === 'string' && user.permissions.trim() === ''))) {
       try {
         await prisma.user.update({
           where: { id: user.id },
-          data: { permissions: JSON.stringify(DEFAULT_STAFF_PERMISSIONS) },
+          data: { permissions: JSON.stringify(DEFAULT_CASHIER_PERMISSIONS) },
         });
       } catch (err) {
-        console.warn('[AuthService] Could not persist default staff permissions on login:', err);
-      }
-    }
-    if (user.role === 'REP' && (!user.permissions || (typeof user.permissions === 'string' && user.permissions.trim() === ''))) {
-      try {
-        await prisma.user.update({
-          where: { id: user.id },
-          data: { permissions: JSON.stringify(DEFAULT_REP_PERMISSIONS) },
-        });
-      } catch (err) {
-        console.warn('[AuthService] Could not persist default rep permissions on login:', err);
+        console.warn('[AuthService] Could not persist default cashier permissions on login:', err);
       }
     }
 
@@ -239,8 +216,8 @@ export class AuthService {
       permissionsToSave = JSON.stringify(data.permissions);
     } else if (typeof data.permissions === 'string' && (data.permissions as string).trim().length > 0) {
       permissionsToSave = data.permissions;
-    } else if (role && role.toUpperCase() === 'STAFF') {
-      permissionsToSave = JSON.stringify(DEFAULT_STAFF_PERMISSIONS);
+    } else if (role && role.toUpperCase() === 'CASHIER') {
+      permissionsToSave = JSON.stringify(DEFAULT_CASHIER_PERMISSIONS);
     }
 
     const created = await prisma.user.create({

@@ -9,12 +9,8 @@ const VALID_MODULES: ReportModule[] = [
   'returns',
   'inventory',
   'products',
-  'materials',
-  'production',
-  'suppliers',
   'audit',
   'cheques',
-  'expenses',
 ];
 
 /**
@@ -28,11 +24,6 @@ export async function getReportData(req: Request, res: Response): Promise<void> 
     throw new HttpException(400, `Invalid report module '${moduleParam}'. Valid modules: ${VALID_MODULES.join(', ')}`);
   }
 
-  const userRole = String(req.user?.role || '').toUpperCase();
-  if (userRole === 'REP' && moduleParam !== 'sales') {
-    throw new HttpException(403, 'Forbidden: Representatives are strictly restricted to viewing their own sales reports.');
-  }
-
   const dateFilter = resolveDateFilter({
     preset: req.query.preset as string,
     startDate: (req.query.startDate || req.query.from) as string,
@@ -41,14 +32,11 @@ export async function getReportData(req: Request, res: Response): Promise<void> 
     to: req.query.to as string,
   });
 
-  const queryRepId = req.query.repUserId || req.query.userId;
-  const cleanRepId = queryRepId && !isNaN(Number(queryRepId)) && Number(queryRepId) > 0 ? Number(queryRepId) : undefined;
-  const effectiveRepUserId = userRole === 'REP' ? Number(req.user?.userId) : cleanRepId;
+  const queryUserId = req.query.repUserId || req.query.userId;
+  const cleanUserId = queryUserId && !isNaN(Number(queryUserId)) && Number(queryUserId) > 0 ? Number(queryUserId) : undefined;
   const queryCategoryId = req.query.categoryId && req.query.categoryId !== 'all' ? Number(req.query.categoryId) : undefined;
-  const querySubCategoryId = req.query.subCategoryId && req.query.subCategoryId !== 'all' ? Number(req.query.subCategoryId) : undefined;
-  const queryStage = req.query.stage ? String(req.query.stage) : undefined;
-  const queryViewMode = req.query.viewMode ? String(req.query.viewMode) : undefined;
-  const report = await reportService.getReportData(moduleParam, dateFilter, effectiveRepUserId, queryCategoryId, querySubCategoryId, queryStage, queryViewMode);
+  const queryBrandId = req.query.brandId && req.query.brandId !== 'all' ? Number(req.query.brandId) : undefined;
+  const report = await reportService.getReportData(moduleParam, dateFilter, cleanUserId, queryCategoryId, queryBrandId);
 
   res.status(200).json({
     success: true,
@@ -105,11 +93,6 @@ export async function downloadReportPdf(req: Request, res: Response): Promise<vo
     throw new HttpException(400, `Invalid report module '${moduleParam}'. Valid modules: ${VALID_MODULES.join(', ')}`);
   }
 
-  const userRole = String(req.user?.role || '').toUpperCase();
-  if (userRole === 'REP' && moduleParam !== 'sales') {
-    throw new HttpException(403, 'Forbidden: Representatives are strictly restricted to downloading their own sales reports.');
-  }
-
   const dateFilter = resolveDateFilter({
     preset: req.query.preset as string,
     startDate: (req.query.startDate || req.query.from) as string,
@@ -118,21 +101,15 @@ export async function downloadReportPdf(req: Request, res: Response): Promise<vo
     to: req.query.to as string,
   });
 
-  const queryRepId = req.query.repUserId || req.query.userId;
-  const cleanRepId = queryRepId && !isNaN(Number(queryRepId)) && Number(queryRepId) > 0 ? Number(queryRepId) : undefined;
-  const effectiveRepUserId = userRole === 'REP' ? Number(req.user?.userId) : cleanRepId;
+  const queryUserId = req.query.repUserId || req.query.userId;
+  const cleanUserId = queryUserId && !isNaN(Number(queryUserId)) && Number(queryUserId) > 0 ? Number(queryUserId) : undefined;
   const queryCategoryId = req.query.categoryId && req.query.categoryId !== 'all' ? Number(req.query.categoryId) : undefined;
-  const querySubCategoryId = req.query.subCategoryId && req.query.subCategoryId !== 'all' ? Number(req.query.subCategoryId) : undefined;
-  const queryStage = req.query.stage ? String(req.query.stage) : undefined;
-  const queryViewMode = req.query.viewMode ? String(req.query.viewMode) : undefined;
-  const report = await reportService.getReportData(moduleParam, dateFilter, effectiveRepUserId, queryCategoryId, querySubCategoryId, queryStage, queryViewMode);
-  const pdfDoc = ReportPdfService.generate(moduleParam, report, req.user, queryStage);
+  const queryBrandId = req.query.brandId && req.query.brandId !== 'all' ? Number(req.query.brandId) : undefined;
+  const report = await reportService.getReportData(moduleParam, dateFilter, cleanUserId, queryCategoryId, queryBrandId);
+  const pdfDoc = ReportPdfService.generate(moduleParam, report, req.user);
 
   const dateTag = dateFilter.startDate.toISOString().split('T')[0];
-  const filename =
-    moduleParam === 'production'
-      ? buildBackendProductionFilename(queryStage, queryViewMode, dateFilter.startDate, dateFilter.endDate)
-      : `reliance-${moduleParam}-report-${dateTag}.pdf`;
+  const filename = `reliance-${moduleParam}-report-${dateTag}.pdf`;
 
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

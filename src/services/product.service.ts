@@ -8,13 +8,9 @@ import { normalizeImageUrl } from '../utils/imageUrl.ts';
 
 const productInclude = {
   category: true,
+  brand: true,
   variants: {
     orderBy: { id: 'asc' as const },
-  },
-  reviews: {
-    include: {
-      images: true,
-    },
   },
   images: {
     orderBy: {
@@ -32,7 +28,7 @@ const productInclude = {
 } as const;
 
 /**
- * Express Payload Inputs for Variant and Review Processing
+ * Express Payload Inputs for Variant Processing (3-Tier Retail Pricing)
  */
 interface VariantInput {
   id?: number;
@@ -41,21 +37,15 @@ interface VariantInput {
   sku: string;
   barcode?: string;
   costPrice?: number;
+  displayPrice?: number;
   retailPrice: number;
-  wholesalePrice: number;
+  wholesalePrice?: number;
   comparePrice?: number;
   stock?: number;
   imageUrl?: string;
   imageUrls?: string[];
   imageIndex?: number | null;
   imageIndexes?: number[];
-}
-
-interface ReviewInput {
-  reviewerName: string;
-  reviewerPhoto?: string;
-  description?: string;
-  rating?: number;
 }
 
 function collectImages(req: Request): { imageUrl: string; order: number }[] {
@@ -100,16 +90,24 @@ function collectImages(req: Request): { imageUrl: string; order: number }[] {
 
 export class ProductService {
   /**
-   * Fetch all products with Fast POS search (ID, Name, SearchKey, SKU, Barcode) & Category filter
+   * Fetch all products with Fast POS search (ID, Name, SearchKey, SKU, Barcode), Category, Brand & Source filters
    */
-  async getAllProducts(searchTerm?: string, categoryId?: number) {
-    // ⭐ Only fetch active products (hide soft-deleted/archived ones)
+  async getAllProducts(searchTerm?: string, categoryId?: number, brandId?: number, sourceType?: string) {
+    // Only fetch active products (hide soft-deleted/archived ones)
     const where: any = {
       isActive: true,
     };
 
     if (categoryId && !isNaN(categoryId)) {
       where.categoryId = categoryId;
+    }
+
+    if (brandId && !isNaN(brandId)) {
+      where.brandId = brandId;
+    }
+
+    if (sourceType && ['IN_HOUSE', 'INDIAN', 'EXTERNAL'].includes(sourceType)) {
+      where.sourceType = sourceType;
     }
 
     if (searchTerm && searchTerm.trim()) {
@@ -163,10 +161,10 @@ export class ProductService {
   }
 
   /**
-   * Create Product with Multi-price Variants, Images and SEO Slug
+   * Create Product with 3-Tier Retail Pricing Variants, Brand, Source Info, Images & SEO Slug
    */
   async createProduct(req: Request) {
-    const { name, description, categoryId, searchKey, isFeatured, variants, reviews } = req.body;
+    const { name, description, categoryId, brandId, sourceType, supplierName, searchKey, isFeatured, variants } = req.body;
 
     // Strict Server-side Input Validation
     const validation = validateProductPayload(name, categoryId);
@@ -182,19 +180,18 @@ export class ProductService {
     }
 
     if (!parsedVariants.length) {
-      throw new HttpException(400, 'At least one product variant with retail & wholesale pricing is required');
-    }
-
-    let parsedReviews: ReviewInput[] = [];
-    try {
-      parsedReviews = typeof reviews === 'string' ? JSON.parse(reviews) : (reviews ?? []);
-    } catch {
-      parsedReviews = [];
+      throw new HttpException(400, 'At least one product variant with retail pricing is required');
     }
 
     const baseSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '');
     const slug = `${baseSlug}-${Date.now().toString().slice(-4)}`;
     const incomingImages = collectImages(req);
+    const cleanBrandId = brandId !== undefined && brandId !== null && String(brandId).trim() !== '' && Number(brandId) > 0
+      ? Number(brandId)
+      : null;
+    const cleanSourceType = ['IN_HOUSE', 'INDIAN', 'EXTERNAL'].includes(String(sourceType || '').toUpperCase())
+      ? String(sourceType).toUpperCase()
+      : 'IN_HOUSE';
 
     /**
      * Create product record and associate uploaded gallery images to corresponding variants
@@ -207,12 +204,17 @@ export class ProductService {
         searchKey: searchKey?.trim() || null,
         isFeatured: isFeatured === 'true' || isFeatured === true,
         categoryId: Number(categoryId),
+        brandId: cleanBrandId,
+        sourceType: cleanSourceType,
+        supplierName: supplierName?.trim() || null,
         variants: {
-          // Sanitize variant pricing, ensure non-negative numeric constraints
+          // 3-Tier Retail Pricing: costPrice, displayPrice (marked tag price), retailPrice (counter sale price)
           create: parsedVariants.map((v) => {
             const cleanBarcode = v.barcode && typeof v.barcode === 'string' && v.barcode.trim() !== '' ? v.barcode.trim() : null;
             const retailPrice = Math.max(0, Number(v.retailPrice) || 0);
-            const wholesalePrice = Math.max(0, Number(v.wholesalePrice) || 0);
+            const rawDisplayPrice = v.displayPrice !== undefined && v.displayPrice !== null ? Number(v.displayPrice) : 0;
+            const displayPrice = rawDisplayPrice > 0 ? rawDisplayPrice : (v.comparePrice ? Math.max(0, Number(v.comparePrice)) : retailPrice);
+            const wholesalePrice = v.wholesalePrice !== undefined && Number(v.wholesalePrice) > 0 ? Math.max(0, Number(v.wholesalePrice)) : retailPrice;
             const costPrice = Math.max(0, Number(v.costPrice) || 0);
             const comparePrice = v.comparePrice ? Math.max(0, Number(v.comparePrice)) : null;
             const stock = sanitizeSafeStock(v.stock);
@@ -223,6 +225,7 @@ export class ProductService {
               sku: v.sku?.trim() ? String(v.sku).trim().slice(0, 100) : `SKU-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
               barcode: cleanBarcode ? cleanBarcode.slice(0, 100) : null,
               costPrice,
+              displayPrice,
               retailPrice,
               wholesalePrice,
               comparePrice,
@@ -230,16 +233,6 @@ export class ProductService {
             };
           }),
         },
-        reviews: parsedReviews.length > 0
-          ? {
-              create: parsedReviews.map((r) => ({
-                reviewerName: r.reviewerName || 'Anonymous',
-                reviewerPhoto: r.reviewerPhoto || null,
-                description: r.description || null,
-                rating: Number(r.rating) || 5,
-              })),
-            }
-          : undefined,
         images: incomingImages.length > 0
           ? {
               create: incomingImages.map((img) => ({
@@ -306,7 +299,7 @@ export class ProductService {
   }
 
   /**
-   * Atomic Update for Product, Multi-price Variants, Reviews & Images
+   * Atomic Update for Product, 3-Tier Pricing Variants, Brand, Source & Images
    */
   async updateProduct(id: number, req: Request) {
     if (isNaN(id)) throw new HttpException(400, 'Invalid product ID');
@@ -317,7 +310,7 @@ export class ProductService {
     });
     if (!existing) throw new HttpException(404, 'Product not found');
 
-    const { name, description, categoryId, searchKey, isFeatured, variants, reviews } = req.body;
+    const { name, description, categoryId, brandId, sourceType, supplierName, searchKey, isFeatured, variants } = req.body;
 
     // Strict Server-side Input Validation on Update
     if (name !== undefined || categoryId !== undefined) {
@@ -336,15 +329,6 @@ export class ProductService {
         parsedVariants = typeof variants === 'string' ? JSON.parse(variants) : variants;
       } catch {
         parsedVariants = [];
-      }
-    }
-
-    let parsedReviews: ReviewInput[] = [];
-    if (reviews !== undefined) {
-      try {
-        parsedReviews = typeof reviews === 'string' ? JSON.parse(reviews) : reviews;
-      } catch {
-        parsedReviews = [];
       }
     }
 
@@ -441,14 +425,22 @@ export class ProductService {
           const cleanBarcode =
             v.barcode && typeof v.barcode === 'string' && v.barcode.trim() !== '' ? v.barcode.trim() : null;
 
+          const retailPrice = sanitizeSafePrice(v.retailPrice);
+          const rawDisplay = v.displayPrice !== undefined && v.displayPrice !== null ? sanitizeSafePrice(v.displayPrice) : 0;
+          const displayPrice = rawDisplay > 0 ? rawDisplay : (v.comparePrice ? sanitizeSafePrice(v.comparePrice) : retailPrice);
+          const wholesalePrice = v.wholesalePrice !== undefined && Number(v.wholesalePrice) > 0
+            ? sanitizeSafePrice(v.wholesalePrice)
+            : retailPrice;
+
           const variantData = {
             size: sanitizeMultiValue(v.size),
             color: sanitizeMultiValue(v.color),
             sku: v.sku?.trim() || `SKU-${id}-${Date.now().toString().slice(-4)}`,
             barcode: cleanBarcode,
             costPrice: sanitizeSafePrice(v.costPrice),
-            retailPrice: sanitizeSafePrice(v.retailPrice),
-            wholesalePrice: sanitizeSafePrice(v.wholesalePrice),
+            displayPrice,
+            retailPrice,
+            wholesalePrice,
             comparePrice: v.comparePrice ? sanitizeSafePrice(v.comparePrice) : null,
             stock: sanitizeSafeStock(v.stock),
           };
@@ -536,23 +528,14 @@ export class ProductService {
         }
       }
 
-      // 3. Rebuild Reviews if provided
-      if (reviews !== undefined) {
-        await tx.review.deleteMany({ where: { productId: id } });
-        if (parsedReviews.length > 0) {
-          await tx.review.createMany({
-            data: parsedReviews.map((r) => ({
-              productId: id,
-              reviewerName: r.reviewerName || 'Anonymous',
-              reviewerPhoto: r.reviewerPhoto || null,
-              description: r.description || null,
-              rating: Number(r.rating) || 5,
-            })),
-          });
-        }
-      }
+      // 3. Update Product base fields
+      const resolvedBrandId = brandId !== undefined
+        ? (brandId !== null && String(brandId).trim() !== '' && Number(brandId) > 0 ? Number(brandId) : null)
+        : existing.brandId;
+      const resolvedSourceType = sourceType !== undefined && ['IN_HOUSE', 'INDIAN', 'EXTERNAL'].includes(String(sourceType).toUpperCase())
+        ? String(sourceType).toUpperCase()
+        : existing.sourceType;
 
-      // 4. Update Product base fields
       return tx.product.update({
         where: { id },
         data: {
@@ -561,6 +544,9 @@ export class ProductService {
           searchKey: searchKey !== undefined ? searchKey?.trim() || null : existing.searchKey,
           isFeatured: isFeatured !== undefined ? (isFeatured === 'true' || isFeatured === true) : existing.isFeatured,
           categoryId: categoryId !== undefined ? Number(categoryId) : existing.categoryId,
+          brandId: resolvedBrandId,
+          sourceType: resolvedSourceType,
+          supplierName: supplierName !== undefined ? supplierName?.trim() || null : existing.supplierName,
         },
         include: productInclude,
       });

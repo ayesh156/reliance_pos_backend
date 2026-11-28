@@ -137,12 +137,14 @@ export function errorMiddleware(
 
   // Generic unknown error
   const message = err instanceof Error ? err.message : 'Internal server error';
+  const stack = err instanceof Error ? err.stack : undefined;
   if (env.isDevelopment) {
-    console.error('[ErrorMiddleware]', message, err);
-  } else {
-    console.error('[ErrorMiddleware]', message);
+    console.error('[ErrorMiddleware]', message, stack || err);
+    res.status(500).json({ success: false, error: 'Internal server error', message, details: message });
+    return;
   }
-  res.status(500).json({ error: 'Internal server error' });
+  console.error('[ErrorMiddleware]', message);
+  res.status(500).json({ success: false, error: 'Internal server error' });
 }
 
 export default errorMiddleware;

@@ -5,7 +5,7 @@ import { createPosOrderSchema } from '../schemas/order.schema.ts';
 
 /**
  * Handle creation of new POS cashier invoice order with authenticated user validation
- * Allows ADMIN, STAFF, CASHIER, and REP roles.
+ * Allows ADMIN and CASHIER roles. Strictly locked to POS_RETAIL.
  */
 export const createPosOrder = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -15,19 +15,12 @@ export const createPosOrder = async (req: Request, res: Response, next: NextFunc
       return res.status(401).json({ error: 'Authenticated user session invalid' });
     }
 
-    const userRole = String((req as any).user?.role || '').toUpperCase();
-
     if (!req.body || !Array.isArray(req.body.items) || req.body.items.length === 0) {
       return res.status(400).json({ error: 'Order must contain at least one valid line item' });
     }
 
-    // Role-based wholesale billing constraint for Sales Representatives (REP)
-    if (userRole === 'REP') {
-      if (req.body.source && req.body.source !== 'POS_WHOLESALE') {
-        return res.status(403).json({ error: 'Representatives are strictly restricted to wholesale POS billing.' });
-      }
-      req.body.source = 'POS_WHOLESALE';
-    }
+    // Retail-only POS terminal: lock source to POS_RETAIL
+    req.body.source = 'POS_RETAIL';
 
     const order = await orderService.createPosOrder({
       ...req.body,
@@ -83,15 +76,6 @@ export const getInvoices = async (req: Request, res: Response, next: NextFunctio
     const parsedPage = Math.max(1, parseInt(String(page || 1), 10) || 1);
     const parsedLimit = Math.min(100, Math.max(1, parseInt(String(limit || 15), 10) || 15));
 
-    // Role-Based Access Control (RBAC) Scoping:
-    // Sales Representatives (REP) are strictly scoped to bills they authored.
-    // ADMIN, STAFF, and CASHIER roles can filter by specific user/rep or retrieve the entire ledger.
-    const user = (req as any).user;
-    const userRole = String(user?.role || '').toUpperCase();
-    const rawUserId = user?.userId ?? user?.id;
-    const authUserId = parseInt(String(rawUserId), 10);
-    const repUserId = userRole === 'REP' && !isNaN(authUserId) && authUserId > 0 ? authUserId : undefined;
-
     const result = await orderService.getInvoices({
       search: cleanSearch,
       customerId: cleanCustomerId,
@@ -102,7 +86,7 @@ export const getInvoices = async (req: Request, res: Response, next: NextFunctio
       sortBy: cleanSortBy,
       page: parsedPage,
       limit: parsedLimit,
-      userId: repUserId || cleanUserId,
+      userId: cleanUserId,
     });
     sendSuccess(res, result);
   } catch (err) {
@@ -124,17 +108,6 @@ export const getInvoiceById = async (req: Request, res: Response, next: NextFunc
     const invoice = await orderService.getInvoiceById(id);
     if (!invoice) {
       return res.status(404).json({ error: 'Invoice not found' });
-    }
-
-    // Role-Based Access Control: REPs can only view invoices they authored
-    const user = (req as any).user;
-    const userRole = String(user?.role || '').toUpperCase();
-    const rawUserId = user?.userId ?? user?.id;
-    const authUserId = parseInt(String(rawUserId), 10);
-    if (userRole === 'REP' && !isNaN(authUserId) && authUserId > 0) {
-      if (invoice.userId && Number(invoice.userId) !== authUserId) {
-        return res.status(403).json({ error: 'Access denied: You can only view invoices you authored' });
-      }
     }
 
     sendSuccess(res, invoice);
@@ -163,10 +136,8 @@ export const updateInvoiceOrder = async (req: Request, res: Response, next: Next
     const rawUserId = user?.userId ?? user?.id;
     const authUserId = parseInt(String(rawUserId), 10);
 
-    // Ensure Sales Representatives (REP) stay locked to wholesale POS billing
-    if (userRole === 'REP') {
-      req.body.source = 'POS_WHOLESALE';
-    }
+    // Retail-only POS terminal
+    req.body.source = 'POS_RETAIL';
 
     const currentUser = {
       id: !isNaN(authUserId) ? authUserId : undefined,
@@ -202,8 +173,8 @@ export const deleteInvoiceOrder = async (req: Request, res: Response, next: Next
     }
 
     const userRole = String(user?.role || '').toUpperCase();
-    if (userRole === 'REP') {
-      return res.status(403).json({ error: 'Sales Representatives are not permitted to delete invoices' });
+    if (userRole !== 'ADMIN' && userRole !== 'SUPER_ADMIN') {
+      return res.status(403).json({ error: 'Only Administrators can delete invoices' });
     }
 
     const currentUser = {
@@ -275,17 +246,17 @@ export const settleCustomerDebt = async (req: Request, res: Response, next: Next
     const rawPayments = Array.isArray(req.body.payments) ? req.body.payments : undefined;
     const payments = rawPayments
       ? rawPayments
-          .map((p: any) => ({
-            amount: Math.max(0, Number(p.amount) || 0),
-            method: typeof (p.method || p.paymentMethod) === 'string' ? (p.method || p.paymentMethod).trim().slice(0, 30) : 'CASH',
-            reference: typeof p.reference === 'string' ? p.reference.trim().slice(0, 255) : (typeof p.chequeNumber === 'string' ? p.chequeNumber.trim().slice(0, 255) : undefined),
-            chequeNumber: typeof p.chequeNumber === 'string' ? p.chequeNumber.trim().slice(0, 100) : undefined,
-            bankName: typeof p.bankName === 'string' ? p.bankName.trim().slice(0, 100) : undefined,
-            chequeDate: p.chequeDate && !isNaN(new Date(p.chequeDate).getTime()) ? new Date(p.chequeDate) : undefined,
-            paymentDate: p.paymentDate && !isNaN(new Date(p.paymentDate).getTime()) ? new Date(p.paymentDate) : undefined,
-            notes: typeof p.notes === 'string' ? p.notes.trim().slice(0, 255) : undefined,
-          }))
-          .filter((p: any) => p.amount > 0)
+        .map((p: any) => ({
+          amount: Math.max(0, Number(p.amount) || 0),
+          method: typeof (p.method || p.paymentMethod) === 'string' ? (p.method || p.paymentMethod).trim().slice(0, 30) : 'CASH',
+          reference: typeof p.reference === 'string' ? p.reference.trim().slice(0, 255) : (typeof p.chequeNumber === 'string' ? p.chequeNumber.trim().slice(0, 255) : undefined),
+          chequeNumber: typeof p.chequeNumber === 'string' ? p.chequeNumber.trim().slice(0, 100) : undefined,
+          bankName: typeof p.bankName === 'string' ? p.bankName.trim().slice(0, 100) : undefined,
+          chequeDate: p.chequeDate && !isNaN(new Date(p.chequeDate).getTime()) ? new Date(p.chequeDate) : undefined,
+          paymentDate: p.paymentDate && !isNaN(new Date(p.paymentDate).getTime()) ? new Date(p.paymentDate) : undefined,
+          notes: typeof p.notes === 'string' ? p.notes.trim().slice(0, 255) : undefined,
+        }))
+        .filter((p: any) => p.amount > 0)
       : undefined;
 
     const totalBatchAmount = payments && payments.length > 0
@@ -299,8 +270,8 @@ export const settleCustomerDebt = async (req: Request, res: Response, next: Next
 
     const selectedInvoiceIds = Array.isArray(req.body.selectedInvoiceIds)
       ? req.body.selectedInvoiceIds
-          .map((id: any) => parseInt(String(id), 10))
-          .filter((id: number) => !isNaN(id) && id > 0)
+        .map((id: any) => parseInt(String(id), 10))
+        .filter((id: number) => !isNaN(id) && id > 0)
       : [];
 
     const paymentDate = req.body.paymentDate && !isNaN(new Date(req.body.paymentDate).getTime())
@@ -431,4 +402,4 @@ export const restockReturnItem = async (req: Request, res: Response, next: NextF
     }
     next(err);
   }
-};
+};

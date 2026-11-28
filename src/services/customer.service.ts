@@ -38,12 +38,8 @@ export class CustomerService {
         outstandingBalance: true,
         notes: true,
         nic: true,
-        repId: true,
         createdAt: true,
         updatedAt: true,
-        rep: {
-          select: { id: true, name: true },
-        },
         orders: {
           where: { status: { not: 'CANCELLED' } },
           select: {
@@ -91,7 +87,6 @@ export class CustomerService {
     const customer = await prisma.customer.findUnique({
       where: { id: Number(id) },
       include: {
-        rep: { select: { id: true, name: true } },
         orders: {
           take: 20,
           orderBy: { createdAt: 'desc' },
@@ -156,7 +151,6 @@ export class CustomerService {
     outstandingBalance?: number;
     notes?: string;
     nic?: string;
-    repId?: number;
   }) {
     const cleanPhone = data.phone.trim();
     if (!data.name.trim() || !cleanPhone) {
@@ -209,7 +203,6 @@ export class CustomerService {
         outstandingBalance: sanitizedOutstandingBalance,
         notes: data.notes?.trim() ? data.notes.trim().slice(0, 500) : null,
         nic: data.nic?.trim() ? data.nic.trim().slice(0, 20) : null,
-        repId: data.repId && !isNaN(Number(data.repId)) && Number(data.repId) > 0 ? Number(data.repId) : null,
       },
     });
   }
@@ -230,7 +223,6 @@ export class CustomerService {
       outstandingBalance?: number;
       notes?: string;
       nic?: string;
-      repId?: number;
     }
   ) {
     const customer = await prisma.customer.findUnique({ where: { id: Number(id) } });
@@ -304,7 +296,6 @@ export class CustomerService {
         ...(updatedOutstandingBalance !== undefined ? { outstandingBalance: updatedOutstandingBalance } : {}),
         notes: data.notes !== undefined ? (data.notes ? data.notes.trim().slice(0, 500) : null) : undefined,
         nic: data.nic !== undefined ? (data.nic ? data.nic.trim().slice(0, 20) : null) : undefined,
-        repId: data.repId !== undefined ? (data.repId && !isNaN(Number(data.repId)) && Number(data.repId) > 0 ? Number(data.repId) : null) : undefined,
       },
     });
   }

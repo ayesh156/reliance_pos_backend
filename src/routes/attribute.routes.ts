@@ -6,18 +6,18 @@ const router = Router();
 
 // Categories endpoints unified under attributes
 router.get('/categories', attributeController.getCategories);
-router.post('/categories', verifyToken, requireRole('ADMIN', 'STAFF'), attributeController.createCategory);
-router.put('/categories/:id', verifyToken, requireRole('ADMIN', 'STAFF'), attributeController.updateCategory);
+router.post('/categories', verifyToken, requireRole('ADMIN'), attributeController.createCategory);
+router.put('/categories/:id', verifyToken, requireRole('ADMIN'), attributeController.updateCategory);
 router.delete('/categories/:id', verifyToken, requireRole('ADMIN'), attributeController.deleteCategory);
 
 // Sizes endpoints
 router.get('/sizes', attributeController.getSizes);
-router.post('/sizes', verifyToken, requireRole('ADMIN', 'STAFF'), attributeController.createSize);
+router.post('/sizes', verifyToken, requireRole('ADMIN'), attributeController.createSize);
 router.delete('/sizes/:id', verifyToken, requireRole('ADMIN'), attributeController.deleteSize);
 
 // Colors endpoints
 router.get('/colors', attributeController.getColors);
-router.post('/colors', verifyToken, requireRole('ADMIN', 'STAFF'), attributeController.createColor);
+router.post('/colors', verifyToken, requireRole('ADMIN'), attributeController.createColor);
 router.delete('/colors/:id', verifyToken, requireRole('ADMIN'), attributeController.deleteColor);
 
 export default router;

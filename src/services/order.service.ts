@@ -417,17 +417,49 @@ export class OrderService {
         const rawDiscVal = Number((data as any).discountValue ?? (data as any).discountInput);
         const safeOrderDiscountValue = isNaN(rawDiscVal) ? 0 : Math.max(0, rawDiscVal);
 
+        // Dual-Level Discount Engine Summary:
+        // Level 1 (Normal Item Discount) = sum(max(0, displayPrice - salePrice) * qty)
+        // Level 2 (Extra Bill Discount)  = sanitizedDiscount (bill-level % or Rs. applied to Sale Subtotal)
+        const computedGrossDisplay = rawItems.reduce((sum, i: any) => {
+          if (i.isReturn || Number(i.quantity) < 0) return sum;
+          const qty = Math.abs(Number(i.quantity)) || 1;
+          const saleP = Math.max(0, Number(i.salePrice ?? i.unitPrice) || 0);
+          const dispP = Number(i.displayPrice) > 0 ? Math.max(0, Number(i.displayPrice)) : saleP;
+          return sum + dispP * qty;
+        }, 0);
+        const computedNormalDiscount = rawItems.reduce((sum, i: any) => {
+          if (i.isReturn || Number(i.quantity) < 0) return sum;
+          const qty = Math.abs(Number(i.quantity)) || 1;
+          const saleP = Math.max(0, Number(i.salePrice ?? i.unitPrice) || 0);
+          const dispP = Number(i.displayPrice) > 0 ? Math.max(0, Number(i.displayPrice)) : saleP;
+          const unitNorm = i.normalDiscount !== undefined ? Math.max(0, Number(i.normalDiscount) || 0) : Math.max(0, dispP - saleP);
+          return sum + unitNorm * qty;
+        }, 0);
+
+        const grossDisplayTotal = Number((data as any).grossDisplayTotal) > 0
+          ? Number((data as any).grossDisplayTotal)
+          : Math.round(computedGrossDisplay * 100) / 100;
+        const totalNormalDiscount = (data as any).totalNormalDiscount !== undefined
+          ? Math.max(0, Number((data as any).totalNormalDiscount) || 0)
+          : Math.round(computedNormalDiscount * 100) / 100;
+        const billDiscount = (data as any).billDiscount !== undefined
+          ? Math.max(0, Number((data as any).billDiscount) || 0)
+          : sanitizedDiscount;
+
         // 3. Create parent order entry with bulletproof fallback numbers
         const order = await tx.order.create({
           data: {
-            source: data.source || OrderSource.POS_RETAIL,
+            source: OrderSource.POS_RETAIL,
             userId: data.userId,
             customerId: targetCustomerId,
             customerName: data.customerName || targetCustomer?.name || 'Walk-in Customer',
             customerPhone: data.customerPhone || targetCustomer?.phone || null,
             shippingAddress: resolvedShippingAddress,
             city: resolvedCity,
+            grossDisplayTotal,
+            totalNormalDiscount,
             subtotal: subtotal,
+            billDiscount,
             discount: sanitizedDiscount,
             discountType: (data as any).discountType === 'PERCENT' ? 'PERCENT' : 'AMOUNT',
             discountValue: safeOrderDiscountValue,
@@ -441,35 +473,43 @@ export class OrderService {
             returnCreditApplied: 0,
             refundedCashAmount: sanitizedRefundedCash,
             items: {
-              create: rawItems.map((i) => {
+              create: rawItems.map((i: any) => {
                 const rawVarId = Number(i.variantId);
                 const absQty = Math.abs(Number(i.quantity));
                 const safeQty = isNaN(absQty) || absQty <= 0 ? 1 : Math.round(absQty);
                 const isRet = Boolean(i.isReturn || Number(i.quantity) < 0 || Number(i.price) < 0);
                 const safeUnitPrice = isNaN(Number(i.unitPrice)) ? 0 : Math.max(0, Number(i.unitPrice));
+                const safeSalePrice = i.salePrice !== undefined && !isNaN(Number(i.salePrice)) ? Math.max(0, Number(i.salePrice)) : safeUnitPrice;
+                const safeDisplayPrice = i.displayPrice !== undefined && Number(i.displayPrice) > 0 ? Math.max(0, Number(i.displayPrice)) : safeSalePrice;
+                const safeNormalDisc = i.normalDiscount !== undefined && !isNaN(Number(i.normalDiscount))
+                  ? Math.max(0, Number(i.normalDiscount))
+                  : Math.max(0, safeDisplayPrice - safeSalePrice);
                 const safeItemDisc = isNaN(Number(i.discount)) ? 0 : Math.max(0, Number(i.discount));
-                const rawItemDiscVal = Number((i as any).discountValue ?? (i as any).discountInput);
+                const rawItemDiscVal = Number(i.discountValue ?? i.discountInput);
                 const safeItemDiscVal = isNaN(rawItemDiscVal) ? 0 : Math.max(0, rawItemDiscVal);
-                const itemDiscType = (i as any).discountType === 'PERCENT' ? 'PERCENT' : 'AMOUNT';
+                const itemDiscType = i.discountType === 'PERCENT' ? 'PERCENT' : 'AMOUNT';
 
                 let absPrice = 0;
                 if (i.price !== undefined && !isNaN(Number(i.price))) {
                   absPrice = Math.abs(Number(i.price));
                 } else {
-                  absPrice = Math.max(0, (safeQty * safeUnitPrice) - safeItemDisc);
+                  absPrice = Math.max(0, (safeQty * safeSalePrice) - safeItemDisc);
                 }
                 if (isNaN(absPrice)) absPrice = 0;
 
                 return {
                   variantId: rawVarId,
                   quantity: safeQty,
-                  unitPrice: safeUnitPrice,
+                  displayPrice: safeDisplayPrice,
+                  salePrice: safeSalePrice,
+                  normalDiscount: safeNormalDisc,
+                  unitPrice: safeSalePrice,
                   discount: safeItemDisc,
                   discountType: itemDiscType,
                   discountValue: safeItemDiscVal,
                   price: isRet ? -absPrice : absPrice,
                   isReturn: isRet,
-                  returnReason: (i as any).returnReason || 'UNSOLD',
+                  returnReason: i.returnReason || 'UNSOLD',
                   restockedToMain: false,
                 };
               }),
@@ -733,7 +773,9 @@ export class OrderService {
         sku: true,
         barcode: true,
         costPrice: true,
+        displayPrice: true,
         retailPrice: true,
+        comparePrice: true,
         wholesalePrice: true,
         stock: true,
         product: {
@@ -741,7 +783,10 @@ export class OrderService {
             id: true,
             name: true,
             searchKey: true,
-            category: { select: { name: true } },
+            brandId: true,
+            sourceType: true,
+            brand: { select: { id: true, name: true } },
+            category: { select: { id: true, name: true } },
             images: { 
               orderBy: { order: 'asc' }, 
               select: { id: true, imageUrl: true, variantId: true } 
@@ -778,6 +823,7 @@ export class OrderService {
         sku: v.sku,
         barcode: v.barcode,
         costPrice: v.costPrice,
+        displayPrice: (v.displayPrice && v.displayPrice > 0) ? v.displayPrice : (v.comparePrice && v.comparePrice > 0 ? v.comparePrice : v.retailPrice),
         retailPrice: v.retailPrice,
         wholesalePrice: v.wholesalePrice,
         stock: v.stock,
@@ -787,6 +833,9 @@ export class OrderService {
           id: v.product.id,
           name: v.product.name,
           searchKey: v.product.searchKey,
+          brandId: v.product.brandId,
+          sourceType: v.product.sourceType,
+          brand: v.product.brand,
           category: v.product.category,
           images: allProductImages.map((img) => ({ imageUrl: img.imageUrl })),
         },
@@ -826,16 +875,9 @@ export class OrderService {
     // Exclude cancelled invoices from active reporting and listings
     where.status = { not: OrderStatus.CANCELLED };
 
-    // Role-Based Access Control (RBAC): Enforce strict scoping to authoring user or customer's assigned rep
+    // Optional userId filter (Cashier / Admin)
     if (params.userId !== undefined && !isNaN(Number(params.userId)) && Number(params.userId) > 0) {
-      const uId = Number(params.userId);
-      where.AND = where.AND || [];
-      where.AND.push({
-        OR: [
-          { userId: uId },
-          { customer: { is: { repId: uId } } },
-        ],
-      });
+      where.userId = Number(params.userId);
     }
 
     if (params.source) {
@@ -987,7 +1029,7 @@ export class OrderService {
         take: limit,
         orderBy,
         include: {
-          customer: { select: { id: true, name: true, phone: true, address: true, city: true, type: true, outstandingBalance: true, repId: true } },
+          customer: { select: { id: true, name: true, phone: true, address: true, city: true, type: true, outstandingBalance: true } },
           items: {
             include: {
               variant: {
@@ -1168,8 +1210,6 @@ export class OrderService {
             city: true,
             type: true,
             outstandingBalance: true,
-            repId: true,
-            rep: { select: { id: true, name: true } },
           },
         },
         payments: {
@@ -1220,8 +1260,6 @@ export class OrderService {
           city: true,
           type: true,
           outstandingBalance: true,
-          repId: true,
-          rep: { select: { id: true, name: true } },
         },
       });
 
@@ -1243,8 +1281,6 @@ export class OrderService {
           city: true,
           type: true,
           outstandingBalance: true,
-          repId: true,
-          rep: { select: { id: true, name: true } },
         },
       });
       if (freshCustomer) {
@@ -1385,22 +1421,6 @@ export class OrderService {
 
       if (!existing) {
         throw new HttpException(404, `Invoice #${orderId} not found`);
-      }
-
-      // Role & Ownership Validation: REPs can only edit invoices they authored
-      if (currentUser) {
-        const userRole = String(currentUser.role || '').toUpperCase();
-        const requestingUserId = Number(currentUser.id ?? currentUser.userId);
-
-        if (userRole === 'REP') {
-          const isOwner = Number(existing.userId) === requestingUserId;
-          if (!isOwner) {
-            throw new HttpException(
-              403,
-              'Unauthorized: Representatives can only edit invoices they authored'
-            );
-          }
-        }
       }
 
       // 1. Revert previous stock (decrement returns if restocked, increment standard items)
@@ -1737,16 +1757,35 @@ export class OrderService {
         }
       }
 
+      const computedGrossDisplay = (data.items || []).reduce((sum, i: any) => {
+        if (i.isReturn || Number(i.quantity) < 0) return sum;
+        const qty = Math.abs(Number(i.quantity)) || 1;
+        const saleP = Math.max(0, Number(i.salePrice ?? i.unitPrice) || 0);
+        const dispP = Number(i.displayPrice) > 0 ? Math.max(0, Number(i.displayPrice)) : saleP;
+        return sum + dispP * qty;
+      }, 0);
+      const computedNormalDiscount = (data.items || []).reduce((sum, i: any) => {
+        if (i.isReturn || Number(i.quantity) < 0) return sum;
+        const qty = Math.abs(Number(i.quantity)) || 1;
+        const saleP = Math.max(0, Number(i.salePrice ?? i.unitPrice) || 0);
+        const dispP = Number(i.displayPrice) > 0 ? Math.max(0, Number(i.displayPrice)) : saleP;
+        const unitNorm = i.normalDiscount !== undefined ? Math.max(0, Number(i.normalDiscount) || 0) : Math.max(0, dispP - saleP);
+        return sum + unitNorm * qty;
+      }, 0);
+
       const updatedOrder = await tx.order.update({
         where: { id: orderId },
         data: {
-          source: data.source || existing.source || OrderSource.POS_RETAIL, // Accurately updates Wholesale vs Retail mode
+          source: OrderSource.POS_RETAIL,
           customerId: targetCustomerId || null,
           customerName: data.customerName || targetCustomer?.name || existing.customerName || 'Walk-in Customer',
           customerPhone: data.customerPhone || targetCustomer?.phone || existing.customerPhone || null,
           shippingAddress: resolvedShippingAddress,
           city: resolvedCity,
+          grossDisplayTotal: Number((data as any).grossDisplayTotal) > 0 ? Number((data as any).grossDisplayTotal) : Math.round(computedGrossDisplay * 100) / 100,
+          totalNormalDiscount: (data as any).totalNormalDiscount !== undefined ? Math.max(0, Number((data as any).totalNormalDiscount) || 0) : Math.round(computedNormalDiscount * 100) / 100,
           subtotal: Number(data.subtotal),
+          billDiscount: (data as any).billDiscount !== undefined ? Math.max(0, Number((data as any).billDiscount) || 0) : (Number(data.discount) || 0),
           discount: Number(data.discount) || 0,
           discountType: (data as any).discountType === 'PERCENT' ? 'PERCENT' : 'AMOUNT',
           discountValue: Number((data as any).discountValue ?? (data as any).discountInput) || 0,
@@ -1760,22 +1799,28 @@ export class OrderService {
           isReturnBill: isReturnBill,
           status: isReturnBill ? OrderStatus.PAID : (newPaid >= newTotal ? OrderStatus.PAID : OrderStatus.PROCESSING),
           items: {
-            create: data.items.map((i) => {
-              const isRet = Boolean((i as any).isReturn || Number(i.quantity) < 0 || Number(i.price) < 0);
+            create: data.items.map((i: any) => {
+              const isRet = Boolean(i.isReturn || Number(i.quantity) < 0 || Number(i.price) < 0);
               const absQty = Math.abs(Number(i.quantity));
+              const saleP = Math.max(0, Number(i.salePrice ?? i.unitPrice) || 0);
+              const dispP = Number(i.displayPrice) > 0 ? Math.max(0, Number(i.displayPrice)) : saleP;
+              const normDisc = i.normalDiscount !== undefined ? Math.max(0, Number(i.normalDiscount) || 0) : Math.max(0, dispP - saleP);
               const absPrice = i.price !== undefined && !isNaN(Number(i.price))
                 ? Math.abs(Number(i.price))
-                : Math.max(0, absQty * (Number(i.unitPrice) || 0) - (Number(i.discount) || 0));
+                : Math.max(0, absQty * saleP - (Number(i.discount) || 0));
               return {
                 variantId: i.variantId,
                 quantity: absQty,
-                unitPrice: Number(i.unitPrice) || 0,
+                displayPrice: dispP,
+                salePrice: saleP,
+                normalDiscount: normDisc,
+                unitPrice: saleP,
                 discount: Number(i.discount) || 0,
-                discountType: (i as any).discountType === 'PERCENT' ? 'PERCENT' : 'AMOUNT',
-                discountValue: Number((i as any).discountValue ?? (i as any).discountInput) || 0,
+                discountType: i.discountType === 'PERCENT' ? 'PERCENT' : 'AMOUNT',
+                discountValue: Number(i.discountValue ?? i.discountInput) || 0,
                 price: isRet ? -absPrice : absPrice,
                 isReturn: isRet,
-                returnReason: (i as any).returnReason || 'UNSOLD',
+                returnReason: i.returnReason || 'UNSOLD',
                 restockedToMain: false,
               };
             }),

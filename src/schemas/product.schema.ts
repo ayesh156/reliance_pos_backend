@@ -1,7 +1,10 @@
 import { z } from 'zod';
 
 /**
- * Product Variant Zod Schema
+ * Product Variant Zod Schema (3-Tier Retail Pricing)
+ * - costPrice: Shop acquisition/manufacturing cost (used for COGS & Net Profit)
+ * - displayPrice: Marked/tag price displayed on the garment
+ * - retailPrice: Default counter selling price (Sale Price)
  */
 export const productVariantSchema = z.object({
   id: z.coerce.number().int().positive().optional(),
@@ -10,8 +13,9 @@ export const productVariantSchema = z.object({
   sku: z.string().optional(),
   barcode: z.string().nullable().optional(),
   costPrice: z.coerce.number().min(0).default(0),
+  displayPrice: z.coerce.number().min(0).optional().default(0),
   retailPrice: z.coerce.number().min(0),
-  wholesalePrice: z.coerce.number().min(0),
+  wholesalePrice: z.coerce.number().min(0).optional().default(0),
   comparePrice: z.coerce.number().min(0).nullable().optional(),
   stock: z.coerce.number().int().min(0).default(0),
   imageUrl: z.string().optional(),
@@ -22,8 +26,6 @@ export const productVariantSchema = z.object({
 
 /**
  * Zod Schema for Category ID Validation and Coercion
- * Using z.coerce.number().int().positive() ensures stringified numbers
- * from multipart/form-data requests are correctly parsed into valid positive integers.
  */
 export const categoryIdSchema = z.coerce
   .number({
@@ -31,6 +33,14 @@ export const categoryIdSchema = z.coerce
   })
   .int('A valid positive integer categoryId is required')
   .positive('A valid positive integer categoryId is required');
+
+/**
+ * Zod Schema for Optional Brand ID Validation and Coercion
+ */
+export const brandIdSchema = z.preprocess(
+  (val) => (val === '' || val === null || val === undefined || val === 'null' ? null : val),
+  z.coerce.number().int().positive().nullable().optional()
+);
 
 /**
  * Product Creation Zod Schema
@@ -42,11 +52,13 @@ export const createProductSchema = z.object({
     .min(2, 'Product title must be between 2 and 200 characters')
     .max(200, 'Product title must be between 2 and 200 characters'),
   categoryId: categoryIdSchema,
+  brandId: brandIdSchema,
+  sourceType: z.enum(['IN_HOUSE', 'INDIAN', 'EXTERNAL']).optional().default('IN_HOUSE'),
+  supplierName: z.string().trim().max(150).optional().nullable(),
   description: z.string().optional().nullable(),
   searchKey: z.string().optional().nullable(),
   isFeatured: z.union([z.boolean(), z.string()]).optional(),
   variants: z.union([z.string(), z.array(productVariantSchema), z.array(z.any())]).optional(),
-  reviews: z.union([z.string(), z.array(z.any())]).optional(),
 });
 
 /**
@@ -59,6 +71,8 @@ export const updateProductSchema = createProductSchema.partial().extend({
 export const productQuerySchema = z.object({
   search: z.string().optional(),
   categoryId: z.coerce.number().int().positive().optional(),
+  brandId: z.coerce.number().int().positive().optional(),
+  sourceType: z.string().optional(),
   page: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().positive().optional(),
 });

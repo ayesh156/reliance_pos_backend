@@ -12,7 +12,6 @@ export const createCustomerSchema = z.object({
   type: z.enum(['RETAIL', 'WHOLESALE']).optional().default('RETAIL'),
   creditLimit: z.coerce.number().min(0, 'Credit limit must be >= 0').optional().default(0),
   outstandingBalance: z.coerce.number().optional().default(0),
-  repId: z.coerce.number().int().positive().nullable().optional(),
   notes: z.string().optional().nullable(),
 });
 

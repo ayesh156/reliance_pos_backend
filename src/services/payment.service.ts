@@ -1,6 +1,8 @@
 import { prisma } from '../lib/prisma.ts';
 import { HttpException } from '../middleware/error.middleware.ts';
-import { OrderStatus, PurchasePaymentStatus, ChequeStatus } from '@prisma/client';
+import { OrderStatus, ChequeStatus } from '@prisma/client';
+type PurchasePaymentStatus = 'PAID' | 'PARTIAL' | 'DUE';
+const PurchasePaymentStatus = { PAID: 'PAID', PARTIAL: 'PARTIAL', DUE: 'DUE' } as const;
 
 export interface EditPaymentDTO {
   amount?: number;

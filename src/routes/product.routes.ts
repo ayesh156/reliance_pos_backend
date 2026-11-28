@@ -39,15 +39,15 @@ const upload = multer({
   fileFilter,
 });
 
-// ── Public Routes (Storefront & POS Reads) ──
-router.get('/', productController.getAll);
-router.get('/:id', productController.getById);
+// ── Authenticated Catalog Reads (ADMIN & CASHIER) ──
+router.get('/', verifyToken, productController.getAll);
+router.get('/:id', verifyToken, productController.getById);
 
-// ── Protected Routes (Admin & Staff Management) ──
+// ── Protected Routes (Admin Management Only — Cashiers have read-only catalog access) ──
 router.post(
   '/',
   verifyToken,
-  requireRole('ADMIN', 'STAFF'),
+  requireRole('ADMIN'),
   upload.array('imageFiles', MAX_PRODUCT_IMAGES),
   productController.create
 );
@@ -55,7 +55,7 @@ router.post(
 router.put(
   '/:id',
   verifyToken,
-  requireRole('ADMIN', 'STAFF'),
+  requireRole('ADMIN'),
   upload.array('imageFiles', MAX_PRODUCT_IMAGES),
   productController.update
 );
@@ -65,7 +65,7 @@ router.put(
 router.post(
   '/:id/images',
   verifyToken,
-  requireRole('ADMIN', 'STAFF'),
+  requireRole('ADMIN'),
   upload.any(),
   productController.uploadImage
 );
@@ -73,7 +73,7 @@ router.post(
 router.post(
   '/:productId/images',
   verifyToken,
-  requireRole('ADMIN', 'STAFF'),
+  requireRole('ADMIN'),
   upload.any(),
   productController.uploadImage
 );
@@ -81,7 +81,7 @@ router.post(
 router.post(
   '/upload-image',
   verifyToken,
-  requireRole('ADMIN', 'STAFF'),
+  requireRole('ADMIN'),
   upload.any(),
   productController.uploadImage
 );
@@ -89,7 +89,7 @@ router.post(
 router.delete(
   '/:productId/images/:imageId',
   verifyToken,
-  requireRole('ADMIN', 'STAFF'),
+  requireRole('ADMIN'),
   productController.deleteImage
 );
 

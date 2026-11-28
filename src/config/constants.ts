@@ -2,13 +2,13 @@
  * Global application constants.
  */
 
-export const APP_NAME = 'Reliance Retail & Wholesale POS';
-export const APP_VERSION = '1.0.0';
+export const APP_NAME = 'Reliance Retail POS';
+export const APP_VERSION = '2.0.0';
 
-/** All role values used across the app (including REP from schema.prisma). */
-export const ROLES = ['ADMIN', 'STAFF', 'CASHIER', 'REP'] as const;
+/** Active system roles restricted strictly to ADMIN (plus SUPER_ADMIN bypass) and CASHIER. */
+export const ROLES = ['ADMIN', 'CASHIER'] as const;
 export type Role = (typeof ROLES)[number];
-export type UserRole = Role; // ⭐ auth.service.ts සඳහා UserRole alias එක
+export type UserRole = Role;
 
 /** All order status values. */
 export const ORDER_STATUSES = [
